@@ -45,7 +45,7 @@ BEGIN
    VALUE "FileVersion", "{version}\0"
    VALUE "InternalName", "pdfnorris\0"
    VALUE "OriginalFilename", "pdfnorris.exe\0"
-   VALUE "ProductName", "PDFnorris — Ergonatus\0"
+   VALUE "ProductName", "PDFnorris\0"
    VALUE "ProductVersion", "{version}\0"
   END
  END

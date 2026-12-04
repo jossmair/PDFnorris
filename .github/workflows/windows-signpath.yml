@@ -50,8 +50,8 @@ jobs:
           if (-not $version -or $file.VersionInfo.ProductVersion -ne $version) {
             throw 'La version de l’exécutable doit correspondre au manifeste Rust.'
           }
-          if ($file.VersionInfo.FileDescription -ne 'PDFnorris') {
-            throw 'Description du binaire PDFnorris inattendue.'
+          if ($file.VersionInfo.FileDescription -ne 'PDFnorris' -or $file.VersionInfo.ProductName -ne 'PDFnorris') {
+            throw 'Nom de produit ou description PDFnorris inattendu.'
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -99,6 +99,11 @@ jobs:
           }
           if ($file.VersionInfo.ProductVersion -ne $env:PDFNORRIS_VERSION) {
             throw 'La version signée doit correspondre à la version compilée.'
+          }
+          $publisher = $signature.SignerCertificate.GetNameInfo(
+            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+          if ($publisher -ne 'SignPath Foundation') {
+            throw "Le certificat doit appartenir à SignPath Foundation."
           }
           Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256
 
