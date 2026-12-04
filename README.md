@@ -117,6 +117,15 @@ L’OCR utilise les langues compatibles installées dans Windows.
 
 </details>
 
+## Code signing policy
+
+Les versions Windows actuellement disponibles sont non signées. L’intégration SignPath est en préparation et la signature dépend de l’admission de PDFnorris par la [SignPath Foundation](https://signpath.org/terms).
+
+Le [workflow Windows](.github/workflows/windows-signpath.yml) compile PDFnorris depuis le dépôt sur un runner GitHub. Après admission et configuration de SignPath, une exécution manuelle sur `main` pourra demander la signature horodatée de `pdfnorris.exe`. Une publication signée devra être approuvée par le mainteneur avant sa diffusion.
+
+- Mainteneur et approbateur du projet : [jossmair](https://github.com/jossmair).
+- PDFnorris traite les documents PDF localement sur le PC. Les liens externes s’ouvrent à la demande de l’utilisateur.
+
 ## Ouvert aux retours. Ouvert aux contributions.
 
 Un problème ou une idée d’amélioration ? [Ouvrez un signalement](https://github.com/jossmair/PDFnorris/issues).

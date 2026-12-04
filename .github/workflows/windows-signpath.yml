@@ -1,0 +1,111 @@
+name: Compilation Windows et signature SignPath
+
+on:
+  push:
+    branches:
+      - main
+      - 'codex/**'
+    paths:
+      - '.github/workflows/windows-signpath.yml'
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Demander une signature SignPath pour PDFnorris.exe
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: '1.99.1'
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: '2'
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+      version: ${{ steps.binary.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compiler l’exécutable depuis les sources
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          rustup run $env:RUST_VERSION cargo build --locked --release --bin pdfnorris
+
+      - name: Contrôler l’identité du binaire
+        id: binary
+        shell: pwsh
+        run: |
+          $file = Get-Item -LiteralPath 'target/release/pdfnorris.exe'
+          $manifest = Get-Content -LiteralPath 'Cargo.toml' -Raw
+          $version = [regex]::Match($manifest, '(?m)^version = "([^"]+)"').Groups[1].Value
+          if (-not $version -or $file.VersionInfo.ProductVersion -ne $version) {
+            throw 'La version de l’exécutable doit correspondre au manifeste Rust.'
+          }
+          if ($file.VersionInfo.FileDescription -ne 'PDFnorris') {
+            throw 'Description du binaire PDFnorris inattendue.'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Déposer l’exécutable pour vérification
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: PDFnorris-Windows-x64-non-signe
+          path: target/release/pdfnorris.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Demander la signature Authenticode
+    if: github.repository == 'jossmair/PDFnorris' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Soumettre l’exécutable à SignPath
+        uses: SignPath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed
+
+      - name: Vérifier la signature horodatée
+        shell: pwsh
+        env:
+          PDFNORRIS_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $file = Get-Item -LiteralPath 'signed/pdfnorris.exe'
+          $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+          if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+            throw "Signature Authenticode invalide ou non horodatée : $($signature.Status)"
+          }
+          if ($file.VersionInfo.ProductVersion -ne $env:PDFNORRIS_VERSION) {
+            throw 'La version signée doit correspondre à la version compilée.'
+          }
+          Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256
+
+      - name: Déposer l’exécutable signé et vérifié
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: PDFnorris-Windows-x64-signe
+          path: signed/pdfnorris.exe
+          if-no-files-found: error
+          retention-days: 7
