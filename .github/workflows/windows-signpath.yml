@@ -36,6 +36,8 @@ jobs:
 
       - name: Compiler l’exécutable depuis les sources
         shell: pwsh
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
         run: |
           rustup toolchain install $env:RUST_VERSION --profile minimal
           rustup run $env:RUST_VERSION cargo build --locked --release --bin pdfnorris
