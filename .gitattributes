@@ -3,3 +3,6 @@ vendor/** linguist-vendored
 *.ico -text
 *.ttf -text
 *.otf -text
+
+# Legal notices are verified byte-for-byte against their source digests.
+licenses/** -text
