@@ -55,7 +55,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((Get-Content Cargo.toml -Raw) -notmatch '(?m)^version = "1\.0\.12"$') { throw 'Expected PDFnorris 1.0.12.' }
+          $metadata = cargo metadata --format-version 1 --no-deps --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $appPackage = ($metadata | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'pdfnorris' }
+          if ($appPackage.version -ne '1.0.12') { throw 'Expected PDFnorris 1.0.12.' }
           cargo fmt --all -- --check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets -- -D warnings
@@ -93,7 +96,8 @@ jobs:
           for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $app); $i++) { Start-Sleep -Milliseconds 250 }
           if (Test-Path -LiteralPath $app) { throw 'Uninstall left the installed program behind.' }
           $names = @('PDFnorris-1.0.12-Setup.exe','PDFnorris-1.0.12-portable-exe-windows-x64.zip')
-          $names | ForEach-Object { "$((Get-FileHash -LiteralPath (Join-Path dist $_) -Algorithm SHA256).Hash.ToLowerInvariant())  $_" } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          $checksums = $names | ForEach-Object { "$((Get-FileHash -LiteralPath (Join-Path dist $_) -Algorithm SHA256).Hash.ToLowerInvariant())  $_" }
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), (($checksums -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: pdfnorris-v1.12-release-assets
