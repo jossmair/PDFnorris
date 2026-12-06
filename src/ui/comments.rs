@@ -51,14 +51,19 @@ impl App {
         }
     }
     pub(super) fn comments_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Commentaires");
+        let locale = self.locale;
+        ui.heading(locale.text("Commentaires"));
         ui.add_space(10.);
         if let Some(s) = self
             .selected
             .clone()
             .filter(|s| matches!(s.target, Target::Comment(_)))
         {
-            ui.label(format!("Page {}", s.page + 1));
+            ui.label(
+                locale
+                    .text("Page {page}")
+                    .replace("{page}", &(s.page + 1).to_string()),
+            );
             let mut draft = s.draft;
             if ui
                 .add(
@@ -66,7 +71,7 @@ impl App {
                         .id_salt(("comment-text", s.page))
                         .desired_width(f32::INFINITY)
                         .desired_rows(7)
-                        .hint_text("Écrivez votre commentaire…"),
+                        .hint_text(locale.text("Écrivez votre commentaire…")),
                 )
                 .changed()
             {
@@ -75,15 +80,15 @@ impl App {
                 }
             }
             ui.add_space(8.);
-            if icons::small(ui, Icon::Apply, "Valider").clicked() {
+            if icons::small(ui, Icon::Apply, locale.text("Valider")).clicked() {
                 self.finish_comment();
             }
-            if icons::small(ui, Icon::Delete, "Supprimer").clicked() {
+            if icons::small(ui, Icon::Delete, locale.text("Supprimer")).clicked() {
                 self.delete();
             }
             ui.separator();
         } else {
-            ui.label("Cliquez dans la page pour ajouter une note.");
+            ui.label(locale.text("Cliquez dans la page pour ajouter une note."));
             ui.add_space(8.);
         }
         let notes = self
@@ -100,12 +105,14 @@ impl App {
             .unwrap_or_default();
         for note in notes {
             let label = format!(
-                "Page {} · {}",
-                note.page + 1,
+                "{} · {}",
+                locale
+                    .text("Page {page}")
+                    .replace("{page}", &(note.page + 1).to_string()),
                 note.contents
                     .as_deref()
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("Nouvelle note")
+                    .unwrap_or(locale.text("Nouvelle note"))
                     .chars()
                     .take(80)
                     .collect::<String>()

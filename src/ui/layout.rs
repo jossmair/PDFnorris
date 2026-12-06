@@ -570,7 +570,7 @@ impl App {
                                     ui.label(locale.text("Recherche…"));
                                 });
                             } else {
-                                ui.label(format!("{} résultat(s)", self.hits.len()));
+                                ui.label(locale.search_count(self.hits.len()));
                             }
                             if icons::small(ui, Icon::Next, locale.text("Suivant")).clicked()
                                 && !self.hits.is_empty()
@@ -802,6 +802,7 @@ impl App {
 impl App {
     pub(super) fn frame_ui(&mut self, root: &mut egui::Ui) {
         let locale = self.locale;
+        locale.set_context(root.ctx());
         self.refresh_image_clipboard(root.ctx());
         let ctx = root.ctx().clone();
         self.poll_work(&ctx);
@@ -992,7 +993,7 @@ impl App {
                                     self.message = None;
                                 }
                             });
-                            ui.label(message);
+                            ui.label(locale.diagnostic(&message));
                         });
                 });
         }

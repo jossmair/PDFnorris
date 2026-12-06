@@ -13,7 +13,7 @@ mod drawing_style;
 mod export;
 mod fullscreen;
 mod help;
-mod i18n;
+pub(crate) mod i18n;
 mod inline;
 mod layout;
 mod marquee;
@@ -529,6 +529,7 @@ impl App {
     fn pick_open(&mut self) {
         let locale = self.locale;
         if let Some(paths) = rfd::FileDialog::new()
+            .set_title(self.locale.text("Ouvrir un document PDF"))
             .add_filter(locale.text("Documents PDF"), &["pdf"])
             .pick_files()
         {
@@ -547,6 +548,7 @@ impl App {
         };
         let path = if save_as || e.path.is_none() {
             rfd::FileDialog::new()
+                .set_title(locale.text("Enregistrer sous"))
                 .add_filter(locale.text("Document PDF"), &["pdf"])
                 .set_file_name(
                     e.path

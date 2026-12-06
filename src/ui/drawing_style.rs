@@ -129,7 +129,11 @@ fn point_label(value: f64) -> String {
     format!("{value} pt").replace('.', ",")
 }
 
-pub(super) fn width_picker(ui: &mut egui::Ui, width: &mut f64) -> bool {
+pub(super) fn width_picker(
+    ui: &mut egui::Ui,
+    width: &mut f64,
+    locale: super::i18n::Locale,
+) -> bool {
     let mut changed = false;
     let response = egui::ComboBox::from_id_salt("drawing-width")
         .width(ui.available_width() - 8.)
@@ -153,7 +157,7 @@ pub(super) fn width_picker(ui: &mut egui::Ui, width: &mut f64) -> bool {
             }
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label("Autre");
+                ui.label(locale.text("Autre"));
                 changed |= ui
                     .add(
                         egui::DragValue::new(width)
@@ -165,20 +169,28 @@ pub(super) fn width_picker(ui: &mut egui::Ui, width: &mut f64) -> bool {
             });
         });
     response.response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Choisir une épaisseur");
+        let mut info = egui::WidgetInfo::labeled(
+            egui::WidgetType::ComboBox,
+            true,
+            locale.text("Choisir une épaisseur"),
+        );
         info.current_text_value = Some(point_label(*width));
         info
     });
     changed
 }
 
-pub(super) fn style_picker(ui: &mut egui::Ui, style: &mut StrokeStyle, double: bool) -> bool {
+pub(super) fn style_picker(
+    ui: &mut egui::Ui,
+    style: &mut StrokeStyle,
+    double: bool,
+    locale: super::i18n::Locale,
+) -> bool {
     let mut changed = false;
     let response = egui::ComboBox::from_id_salt("drawing-stroke-style")
         .width(ui.available_width() - 8.)
         .height(240.)
-        .selected_text(style.label())
+        .selected_text(locale.text(style.label()))
         .show_ui(ui, |ui| {
             for preset in [
                 StrokeStyle::Solid,
@@ -191,7 +203,15 @@ pub(super) fn style_picker(ui: &mut egui::Ui, style: &mut StrokeStyle, double: b
                 if preset == StrokeStyle::Double && !double {
                     continue;
                 }
-                if choice(ui, preset.label(), *style == preset, 2.4, &preset).clicked() {
+                if choice(
+                    ui,
+                    locale.text(preset.label()),
+                    *style == preset,
+                    2.4,
+                    &preset,
+                )
+                .clicked()
+                {
                     *style = preset;
                     changed = true;
                     ui.close();
@@ -199,9 +219,12 @@ pub(super) fn style_picker(ui: &mut egui::Ui, style: &mut StrokeStyle, double: b
             }
         });
     response.response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Choisir un type de trait");
-        info.current_text_value = Some(style.label().into());
+        let mut info = egui::WidgetInfo::labeled(
+            egui::WidgetType::ComboBox,
+            true,
+            locale.text("Choisir un type de trait"),
+        );
+        info.current_text_value = Some(locale.text(style.label()).into());
         info
     });
     changed

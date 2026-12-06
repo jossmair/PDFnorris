@@ -314,7 +314,7 @@ pub fn chip(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> Respons
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(30. + text_width, 32.), Sense::click());
     let accessible = if label.is_empty() {
-        icon.label()
+        crate::ui::i18n::Locale::for_context(ui.ctx()).text(icon.label())
     } else {
         label
     };

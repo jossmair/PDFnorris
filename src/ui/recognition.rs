@@ -808,6 +808,36 @@ mod tests {
         }
     }
 }
+fn recognition_error(locale: i18n::Locale, error: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if locale != i18n::Locale::French
+        && let Some(character) = error
+            .strip_prefix("Le caractère « ")
+            .and_then(|detail| detail.strip_suffix(" » ne peut pas encore être écrit dans cette zone. Corrigez-le dans l’aperçu ; l’image est conservée."))
+    {
+        return Cow::Owned(locale.text("Le caractère « {character} » ne peut pas encore être écrit dans cette zone. Corrigez-le dans l’aperçu ; l’image est conservée.")
+            .replace("{character}", character));
+    }
+    Cow::Borrowed(match error {
+        "Page introuvable." => locale.text("Page introuvable."),
+        "Image introuvable." => locale.text("Image introuvable."),
+        "Position de l’image introuvable." => locale.text("Position de l’image introuvable."),
+        "Cette image ne peut pas être isolée proprement." => locale.text("Cette image ne peut pas être isolée proprement."),
+        "Ce bloc est un groupe vectoriel, pas une image à reconnaître." => locale.text("Ce bloc est un groupe vectoriel, pas une image à reconnaître."),
+        "Le flux de cette image n’est pas accessible." => locale.text("Le flux de cette image n’est pas accessible."),
+        "Les zones reconnues sont invalides. Aucun changement appliqué." => locale.text("Les zones reconnues sont invalides. Aucun changement appliqué."),
+        "Une zone de texte contient une valeur invalide." => locale.text("Une zone de texte contient une valeur invalide."),
+        "L’image est trop petite ou se trouve hors de la page." => locale.text("L’image est trop petite ou se trouve hors de la page."),
+        "Dimensions de page non prises en charge." => locale.text("Dimensions de page non prises en charge."),
+        "Dimensions d’image non prises en charge pour la reconnaissance." => locale.text("Dimensions d’image non prises en charge pour la reconnaissance."),
+        "Image de reconnaissance invalide." => locale.text("Image de reconnaissance invalide."),
+        "Aucun texte lisible n’a été reconnu dans cette image. Essayez une image plus nette." => locale.text("Aucun texte lisible n’a été reconnu dans cette image. Essayez une image plus nette."),
+        "La reconnaissance locale nécessite Windows 10 ou 11." => locale.text("La reconnaissance locale nécessite Windows 10 ou 11."),
+        "La reconnaissance Windows n’est pas disponible. Vérifiez qu’une langue de reconnaissance est installée dans les paramètres Windows. Aucun changement appliqué." => locale.text("La reconnaissance Windows n’est pas disponible. Vérifiez qu’une langue de reconnaissance est installée dans les paramètres Windows. Aucun changement appliqué."),
+        _ => error,
+    })
+}
+
 pub(super) struct Session {
     automatic: bool,
     selection: Selection,
@@ -1060,6 +1090,7 @@ impl App {
         }
     }
     pub(super) fn start_recognition(&mut self, ctx: &egui::Context, selection: Selection) {
+        let locale = self.locale;
         if self.workspace != Workspace::Edit
             || self.tool != Tool::Edit
             || self.recognition.is_some()
@@ -1081,14 +1112,14 @@ impl App {
         let (isolated, area) = match e.image_for_ocr(selection.page, source) {
             Ok(result) => result,
             Err(error) => {
-                self.message = Some(error);
+                self.message = Some(recognition_error(locale, &error).into_owned());
                 return;
             }
         };
         let retained = match e.image_ocr_retained_text(selection.page, area) {
             Ok(retained) => retained,
             Err(error) => {
-                self.message = Some(error);
+                self.message = Some(recognition_error(locale, &error).into_owned());
                 return;
             }
         };
@@ -1124,6 +1155,7 @@ impl App {
         });
     }
     pub(super) fn recognition_dialog(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         let Some(mut session) = self.recognition.take() else {
             return;
         };
@@ -1133,10 +1165,22 @@ impl App {
             .is_none_or(|e| !Arc::ptr_eq(&e.bytes, &session.bytes))
         {
             self.message = Some(
-                "Le document a changé. Relancez la reconnaissance sur l’image souhaitée.".into(),
+                locale
+                    .text("Le document a changé. Relancez la reconnaissance sur l’image souhaitée.")
+                    .into(),
             );
             return;
         }
+        let cancel_label = if locale == i18n::Locale::French {
+            "Annuler"
+        } else {
+            locale.text("Annuler la reconnaissance")
+        };
+        let size_label = if locale == i18n::Locale::French {
+            "Taille"
+        } else {
+            locale.text("Taille du texte")
+        };
         session.poll(ctx);
         if session.automatic {
             // No modal and no validation step for the double-click gesture.
@@ -1154,13 +1198,13 @@ impl App {
             }
             if session.rx.is_none() {
                 if let Some(error) = session.error {
-                    self.message = Some(error);
+                    self.message = Some(recognition_error(locale, &error).into_owned());
                 } else if session.blocks.is_empty() {
                     // All detected words already belong to native PDF labels.
                     // Keep the image selected without a warning or a no-op edit.
                     self.selected = Some(session.selection);
                 } else if let Err(error) = self.apply_recognition(&session) {
-                    self.message = Some(error);
+                    self.message = Some(recognition_error(locale, &error).into_owned());
                 }
                 return;
             }
@@ -1171,8 +1215,8 @@ impl App {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Reconnaissance du texte…");
-                            cancel |= ui.button("Annuler").clicked();
+                            ui.label(locale.text("Reconnaissance du texte…"));
+                            cancel |= ui.button(cancel_label).clicked();
                         });
                     });
                 });
@@ -1200,12 +1244,15 @@ impl App {
                         if session.rx.is_some() {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label("Reconnaissance de l’image, hors ligne…");
+                                ui.label(locale.text("Reconnaissance de l’image, hors ligne…"));
                             });
                             ctx.request_repaint_after(std::time::Duration::from_millis(40));
                         } else if session.texture.is_none() {
                             if let Some(error) = &session.error {
-                                ui.add(egui::Label::new(error).wrap());
+                                ui.add(
+                                    egui::Label::new(recognition_error(locale, error).into_owned())
+                                        .wrap(),
+                                );
                             }
                         } else {
                             ui.columns(2, |columns| {
@@ -1280,7 +1327,7 @@ impl App {
                                                     );
                                                 });
                                                 ui.horizontal(|ui| {
-                                                    ui.label("Taille");
+                                                    ui.label(size_label);
                                                     ui.add(
                                                         egui::DragValue::new(&mut block.size)
                                                             .range(3.0..=96.)
@@ -1300,7 +1347,10 @@ impl App {
                                 .join("\n");
                             if let Some(error) = &session.error {
                                 ui.add_space(8.);
-                                ui.add(egui::Label::new(error).wrap());
+                                ui.add(
+                                    egui::Label::new(recognition_error(locale, error).into_owned())
+                                        .wrap(),
+                                );
                             }
                         }
                     });
@@ -1308,13 +1358,14 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     cancel = ui
-                        .add_sized([90., 34.], egui::Button::new("Annuler"))
+                        .add_sized([90., 34.], egui::Button::new(cancel_label))
                         .clicked();
                     if !session.queue.is_empty() {
                         skip = ui
                             .add_enabled(
                                 session.rx.is_none(),
-                                egui::Button::new("Image suivante").min_size(Vec2::new(110., 34.)),
+                                egui::Button::new(locale.text("Image suivante"))
+                                    .min_size(Vec2::new(110., 34.)),
                             )
                             .clicked();
                     }
@@ -1326,9 +1377,9 @@ impl App {
                                     && !session.text.trim().is_empty(),
                                 egui::Button::new(
                                     egui::RichText::new(if session.queue.is_empty() {
-                                        "Créer les blocs modifiables"
+                                        locale.text("Créer les blocs modifiables")
                                     } else {
-                                        "Valider et continuer"
+                                        locale.text("Valider et continuer")
                                     })
                                     .color(Color32::WHITE),
                                 )
@@ -1359,13 +1410,18 @@ impl App {
         }
     }
     fn apply_recognition(&mut self, session: &Session) -> Result<()> {
-        let e = self.editor.as_mut().ok_or("Aucun document.")?;
+        let locale = self.locale;
+        let e = self.editor.as_mut().ok_or(locale.text("Aucun document."))?;
         let page = session.selection.page;
-        let geometry = e.info.pages.get(page).ok_or("Page introuvable.")?;
+        let geometry = e
+            .info
+            .pages
+            .get(page)
+            .ok_or(locale.text("Page introuvable."))?;
         let source = match session.selection.target {
             Target::Image(index) => pdfnorris::ocr::ImageSource::Original(index),
             Target::Added(index) => pdfnorris::ocr::ImageSource::Added(index),
-            _ => return Err("Cette sélection n’est pas une image.".into()),
+            _ => return Err(locale.text("Cette sélection n’est pas une image.").into()),
         };
         let to_rect = |r: [f32; 4]| {
             [
@@ -1396,7 +1452,10 @@ impl App {
         let indices = e.image_to_blocks(
             page,
             source,
-            session.background.as_deref().ok_or("Aperçu incomplet.")?,
+            session
+                .background
+                .as_deref()
+                .ok_or(locale.text("Aperçu incomplet."))?,
             to_rect([
                 session.area.left(),
                 session.area.top(),
@@ -1410,7 +1469,7 @@ impl App {
         self.tool = Tool::Edit;
         self.selected = self.selection_for(
             page,
-            Target::Added(*indices.first().ok_or("Aucun bloc reconnu.")?),
+            Target::Added(*indices.first().ok_or(locale.text("Aucun bloc reconnu."))?),
         );
         self.inline = None;
         Ok(())

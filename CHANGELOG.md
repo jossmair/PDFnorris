@@ -1,5 +1,11 @@
 # PDFnorris — notes de version
 
+## V1.12 — Interface multilingue (en préparation)
+
+- Sélection du français, de l’anglais ou de l’espagnol sur l’accueil et dans Aide et réglages. Le choix reste enregistré localement.
+- Traduction des commandes principales, des panneaux d’édition, des dialogues PDF et de l’OCR/export, ainsi que des messages PDFnorris courants.
+- Préparation des fiches Microsoft Store en anglais et en espagnol. Certains messages fournis par Windows et les pilotes restent dans la langue du système.
+
 ## V1.11 — Paragraphes OCR et texte vertical
 
 - Le double-clic sur une image crée directement les blocs modifiables, avec annulation possible.

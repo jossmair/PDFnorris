@@ -31,8 +31,21 @@ pub(super) struct Job {
     control: Arc<Control>,
 }
 
+fn export_error(locale: i18n::Locale, error: String) -> String {
+    match error.as_str() {
+        "Export annulé." => locale.text("Export annulé."),
+        "L’export s’est interrompu." => locale.text("L’export s’est interrompu."),
+        "Ce PDF n’autorise pas l’exportation de son contenu." => {
+            locale.text("Ce PDF n’autorise pas l’exportation de son contenu.")
+        }
+        _ => return error,
+    }
+    .to_owned()
+}
+
 impl App {
     pub(super) fn export_word(&mut self, ctx: &egui::Context, format: pdfnorris::docx::Format) {
+        let locale = self.locale;
         if self.word_export.is_some() {
             return;
         }
@@ -54,7 +67,11 @@ impl App {
             .unwrap_or(std::ffi::OsStr::new("Document"))
             .to_string_lossy();
         let Some(path) = rfd::FileDialog::new()
-            .set_title(format!("Exporter en {}", format.label()))
+            .set_title(
+                locale
+                    .text("Exporter en {format}")
+                    .replace("{format}", format.label()),
+            )
             .set_file_name(format!("{name}.{}", format.extension()))
             .add_filter(format.label(), &[format.extension()])
             .save_file()
@@ -115,6 +132,7 @@ impl App {
         });
     }
     pub(super) fn poll_word_export(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         if let Some(job) = &self.word_export {
             match job.rx.try_recv() {
                 Ok(result) => {
@@ -123,14 +141,24 @@ impl App {
                         self.work.exit_after_jobs = false;
                     }
                     self.message = Some(match result {
-                        Ok(path) => format!("Document créé :\n{}", path.display()),
-                        Err(error) => format!("Export impossible : {error}"),
+                        Ok(path) => {
+                            format!("{}\n{}", locale.text("Document créé :"), path.display())
+                        }
+                        Err(error) => format!(
+                            "{} {}",
+                            locale.text("Export impossible :"),
+                            export_error(locale, error)
+                        ),
                     });
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.word_export = None;
                     self.work.exit_after_jobs = false;
-                    self.message = Some("L’export s’est interrompu. Le PDF est conservé.".into());
+                    self.message = Some(
+                        locale
+                            .text("L’export s’est interrompu. Le PDF est conservé.")
+                            .into(),
+                    );
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100))
@@ -139,6 +167,7 @@ impl App {
         }
     }
     pub(super) fn export_status(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
         let Some(job) = &self.word_export else { return };
         let total = job.control.total.load(Ordering::Acquire);
         let done = job.control.completed.load(Ordering::Acquire);
@@ -147,13 +176,16 @@ impl App {
                 ui.spinner();
                 let cancelled = job.control.cancelled.load(Ordering::Acquire);
                 let label = if cancelled {
-                    "Annulation en cours…".into()
+                    locale.text("Annulation en cours…").into()
                 } else if total == 0 {
-                    "Préparation de l’export…".into()
+                    locale.text("Préparation de l’export…").into()
                 } else if done == total {
-                    "Finalisation du document…".into()
+                    locale.text("Finalisation du document…").into()
                 } else {
-                    format!("Conversion : page {} sur {total}", done + 1)
+                    locale
+                        .text("Conversion : page {current} sur {total}")
+                        .replace("{current}", &(done + 1).to_string())
+                        .replace("{total}", &total.to_string())
                 };
                 ui.label(label);
                 if total > 0 {
@@ -162,7 +194,7 @@ impl App {
                 if ui
                     .add_enabled(
                         !cancelled && !job.control.finalizing.load(Ordering::Acquire),
-                        egui::Button::new("Annuler l’export"),
+                        egui::Button::new(locale.text("Annuler l’export")),
                     )
                     .clicked()
                 {
@@ -202,6 +234,42 @@ mod tests {
                 .any(|(_, node)| node.numeric_value() == Some(1.0))
         );
     }
+    #[test]
+    fn office_export_results_use_the_active_interface_language() {
+        let ctx = egui::Context::default();
+        for (locale, cancelled, created) in [
+            (
+                i18n::Locale::English,
+                "Could not export: Export canceled.",
+                "Document created:",
+            ),
+            (
+                i18n::Locale::Spanish,
+                "No se pudo exportar: Exportación cancelada.",
+                "Documento creado:",
+            ),
+        ] {
+            let mut app = App::from_context(&ctx, None);
+            app.locale = locale;
+            for (result, expected) in [
+                (Err("Export annulé.".to_owned()), cancelled.to_owned()),
+                (
+                    Ok(PathBuf::from("lesson.odt")),
+                    format!("{created}\nlesson.odt"),
+                ),
+            ] {
+                let (tx, rx) = mpsc::channel();
+                app.word_export = Some(Job {
+                    rx,
+                    control: Arc::new(Control::default()),
+                });
+                tx.send(result).unwrap();
+                app.poll_word_export(&ctx);
+                assert_eq!(app.message.as_deref(), Some(expected.as_str()));
+            }
+        }
+    }
+
     #[test]
     fn closing_waits_for_export_and_failure_keeps_the_window_open() {
         let ctx = egui::Context::default();

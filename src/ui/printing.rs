@@ -229,7 +229,11 @@ impl App {
                                 .show_ui(ui, |ui| {
                                     for (i, printer) in self.printing.printers.iter().enumerate() {
                                         let label = if printer.default {
-                                            format!("{} · par défaut", printer.name)
+                                            format!(
+                                                "{} · {}",
+                                                printer.name,
+                                                locale.text("par défaut")
+                                            )
                                         } else {
                                             printer.name.clone()
                                         };
@@ -408,7 +412,10 @@ impl App {
                                 if self.printing.busy {
                                     ui.spinner();
                                 }
-                                ui.add(egui::Label::new(&self.printing.message).wrap());
+                                ui.add(
+                                    egui::Label::new(locale.diagnostic(&self.printing.message))
+                                        .wrap(),
+                                );
                             });
                         } else {
                             ui.add(

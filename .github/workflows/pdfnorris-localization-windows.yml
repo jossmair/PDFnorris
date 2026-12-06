@@ -1,0 +1,115 @@
+name: PDFnorris Windows localization smoke and screenshots
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Hosted Windows, or dedicated clean Windows x64 desktop runner'
+        type: choice
+        options:
+          - windows-2025
+          - pdfnorris-desktop
+        default: windows-2025
+      allow_smoke_only:
+        description: 'Allow dialog-only success if the real display is below 1366×768'
+        type: boolean
+        default: false
+      build_msix_candidate:
+        description: 'Build an unsigned candidate after all four PNGs and both native smoke tests pass'
+        type: boolean
+        default: false
+      store_version:
+        description: 'Candidate version; verify it is newer in Partner Center before upload'
+        type: string
+        default: '1.0.12.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-localization-${{ github.ref }}-${{ inputs.runner || 'windows-2025' }}
+  cancel-in-progress: false
+
+jobs:
+  verify-visible-localization:
+    # Never run fork source or PR jobs on a self-hosted desktop.
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/pdfnorris-i18n-en-es')
+    runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.runner == 'pdfnorris-desktop' && '["self-hosted", "Windows", "X64", "pdfnorris-desktop"]' || '["windows-2025"]') }}
+    timeout-minutes: 55
+    env:
+      RUST_VERSION: '1.99.1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C target-feature=+crt-static'
+      ALLOW_SMOKE_ONLY: ${{ inputs.allow_smoke_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Probe unlocked session and physical display
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -STA -File scripts/store-localization-windows.ps1 -Preflight -OutputDirectory test-output/store-localization/preflight
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build the release executable tested and captured below
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo "+$env:RUST_VERSION" build --locked --release --target-dir target-release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify native Open and Save As; capture real localized app pixels
+        shell: powershell
+        run: |
+          $smoke = if ($env:ALLOW_SMOKE_ONLY -eq 'true') { @('-AllowSmokeOnly') } else { @() }
+          & powershell.exe -NoProfile -STA -File scripts/store-localization-windows.ps1 -Executable target-release/release/pdfnorris.exe -OutputDirectory test-output/store-localization @smoke
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build unsigned MSIX only from the verified release executable
+        if: github.event_name == 'pull_request' || inputs.build_msix_candidate
+        shell: powershell
+        env:
+          STORE_VERSION: ${{ inputs.store_version || '1.0.12.0' }}
+        run: |
+          & python scripts/generate_licenses.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & powershell.exe -NoProfile -File scripts/store-localization-msix.ps1 -Executable target-release/release/pdfnorris.exe -EvidenceDirectory test-output/store-localization -OutputDirectory test-output/store-candidate -Version $env:STORE_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Keep the unsigned candidate separate from screenshot evidence
+        if: github.event_name == 'pull_request' || inputs.build_msix_candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdfnorris-localization-unsigned-store-candidate
+          path: test-output/store-candidate/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Summarize evidence and limitations
+        if: always()
+        shell: pwsh
+        run: |
+          $result = 'test-output/store-localization/result.json'
+          if (-not (Test-Path $result)) { $result = 'test-output/store-localization/preflight/result.json' }
+          '### Visible Windows localization' >> $env:GITHUB_STEP_SUMMARY
+          if (Test-Path $result) {
+            $r = Get-Content $result -Raw | ConvertFrom-Json
+            "- Status: $($r.status)" >> $env:GITHUB_STEP_SUMMARY
+            "- Input desktop: $($r.inputDesktopUsable); primary physical pixels: $($r.primaryPixels -join '×')" >> $env:GITHUB_STEP_SUMMARY
+            "- Genuine app-window PNGs accepted by the probe: $(@($r.captures).Count)" >> $env:GITHUB_STEP_SUMMARY
+            if ($r.reason) { "- Limitation: $($r.reason)" >> $env:GITHUB_STEP_SUMMARY }
+          } else {
+            '- No desktop evidence was generated.' >> $env:GITHUB_STEP_SUMMARY
+          }
+          '- Use only reviewed images. This is not a Microsoft Store submission, installed MSIX test or certification.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Keep PNG evidence and per-locale results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdfnorris-real-windows-localization
+          path: test-output/store-localization/
+          if-no-files-found: warn
+          retention-days: 7

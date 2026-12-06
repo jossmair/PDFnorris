@@ -387,19 +387,20 @@ impl App {
         }
     }
     pub(super) fn text_controls(&mut self, ui: &mut egui::Ui, s: &Selection) {
+        let locale = self.locale;
         let ctx = ui.ctx().clone();
         let format = s.active_format();
-        ui.label("Police");
+        ui.label(locale.text("Police"));
         let name = format.font_name.as_deref().unwrap_or(&s.font_name);
         let mut choose = None;
         egui::ComboBox::from_id_salt("font-names")
             .width(208.)
             .height(300.)
-            .selected_text(friendly_font_name(name))
+            .selected_text(friendly_font_name(locale, name))
             .show_ui(ui, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.fonts.query)
-                        .hint_text("Rechercher une police…")
+                        .hint_text(locale.text("Rechercher une police…"))
                         .desired_width(205.),
                 );
                 let query = self.fonts.query.to_lowercase();
@@ -423,8 +424,8 @@ impl App {
         let mut changed = false;
         let mut finished = false;
         ui.horizontal(|ui| {
-            ui.label("Taille");
-            (changed, finished) = font_size_picker(ui, &mut size);
+            ui.label(locale.text("Taille"));
+            (changed, finished) = font_size_picker(ui, &mut size, locale);
         });
         if changed {
             self.apply_format(
@@ -443,19 +444,19 @@ impl App {
             let bold = format.bold.unwrap_or(s.bold);
             let italic = format.italic.unwrap_or(s.italic);
             if icons::chip(ui, Icon::Bold, "", bold)
-                .on_hover_text("Gras · Ctrl+B")
+                .on_hover_text(locale.text("Gras · Ctrl+B"))
                 .clicked()
             {
                 self.font_variant(&ctx, !bold, italic);
             }
             if icons::chip(ui, Icon::Italic, "", italic)
-                .on_hover_text("Italique · Ctrl+I")
+                .on_hover_text(locale.text("Italique · Ctrl+I"))
                 .clicked()
             {
                 self.font_variant(&ctx, bold, !italic);
             }
             if icons::chip(ui, Icon::Underline, "", format.underline.unwrap_or(false))
-                .on_hover_text("Souligner · Ctrl+U")
+                .on_hover_text(locale.text("Souligner · Ctrl+U"))
                 .clicked()
             {
                 self.apply_format(
@@ -468,7 +469,7 @@ impl App {
                 );
             }
             if icons::chip(ui, Icon::Strike, "", format.strike.unwrap_or(false))
-                .on_hover_text("Barrer")
+                .on_hover_text(locale.text("Barrer"))
                 .clicked()
             {
                 self.apply_format(
@@ -481,7 +482,7 @@ impl App {
                 );
             }
             if icons::chip(ui, Icon::Superscript, "", format.script == Some(1))
-                .on_hover_text("Exposant · x²")
+                .on_hover_text(locale.text("Exposant · x²"))
                 .clicked()
             {
                 self.apply_format(
@@ -494,7 +495,7 @@ impl App {
                 );
             }
             if icons::chip(ui, Icon::Subscript, "", format.script == Some(-1))
-                .on_hover_text("Indice · H₂O")
+                .on_hover_text(locale.text("Indice · H₂O"))
                 .clicked()
             {
                 self.apply_format(
@@ -508,7 +509,7 @@ impl App {
             }
         });
         ui.add_space(8.);
-        ui.label("Couleur du texte");
+        ui.label(locale.text("Couleur du texte"));
         let mut color = format
             .color
             .unwrap_or(s.color.map(f64::from))
@@ -530,7 +531,7 @@ impl App {
                 "",
                 format.highlight.unwrap_or(format.background.is_some()),
             )
-            .on_hover_text("Surligner les caractères sélectionnés")
+            .on_hover_text(locale.text("Surligner les caractères sélectionnés"))
             .clicked()
             {
                 self.apply_format(
@@ -548,7 +549,7 @@ impl App {
                 .map(|x| x as f32);
             if ui
                 .color_edit_button_rgb(&mut highlight)
-                .on_hover_text("Couleur du surlignage")
+                .on_hover_text(locale.text("Couleur du surlignage"))
                 .changed()
             {
                 self.apply_format(
@@ -563,7 +564,7 @@ impl App {
             }
         });
         ui.add_space(8.);
-        ui.label("Alignement du bloc");
+        ui.label(locale.text("Alignement du bloc"));
         ui.horizontal(|ui| {
             for (align, icon) in [
                 (Align::Left, Icon::AlignLeft),
@@ -572,7 +573,7 @@ impl App {
                 (Align::Justify, Icon::AlignJustify),
             ] {
                 if icons::chip(ui, icon, "", s.align == Some(align))
-                    .on_hover_text(icon.label())
+                    .on_hover_text(locale.text(icon.label()))
                     .clicked()
                 {
                     if self.inline.as_ref().is_none_or(|i| i.committed) {
@@ -588,7 +589,7 @@ impl App {
         });
         ui.add_space(8.);
         let bullets = pdfnorris::rich::bulleted(&s.draft, s.text_range.clone());
-        if icons::chip(ui, Icon::Bullets, "Puces", bullets).clicked() {
+        if icons::chip(ui, Icon::Bullets, locale.text("Puces"), bullets).clicked() {
             if self.inline.as_ref().is_none_or(|i| i.committed) {
                 self.begin_text(&ctx, s.clone());
             }
@@ -599,9 +600,9 @@ impl App {
         }
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.label("Interligne");
+            ui.label(locale.text("Interligne"));
             let mut spacing = s.line_spacing;
-            let (changed, finished) = line_spacing_picker(ui, &mut spacing);
+            let (changed, finished) = line_spacing_picker(ui, &mut spacing, locale);
             if changed {
                 if self.inline.as_ref().is_none_or(|i| i.committed) {
                     self.begin_text(&ctx, s.clone());
@@ -617,24 +618,25 @@ impl App {
         });
     }
     pub(super) fn palette(&self, ui: &mut egui::Ui, color: &mut [f32; 3]) -> bool {
+        let locale = self.locale;
         let mut changed = false;
         egui::Grid::new("text-palette")
             .min_col_width(0.)
             .spacing(Vec2::splat(5.))
             .show(ui, |ui| {
                 for (index, (name, rgb)) in [
-                    ("Noir", [0.04, 0.06, 0.1]),
-                    ("Gris", [0.38, 0.42, 0.48]),
-                    ("Bleu", [0.13, 0.33, 0.95]),
-                    ("Violet", [0.51, 0.22, 0.83]),
-                    ("Rose", [0.9, 0.1, 0.38]),
-                    ("Rouge", [0.8, 0.06, 0.04]),
-                    ("Orange", [0.95, 0.4, 0.08]),
-                    ("Vert", [0.02, 0.52, 0.34]),
-                    ("Turquoise", [0.0, 0.55, 0.63]),
-                    ("Brun", [0.48, 0.27, 0.14]),
-                    ("Jaune", [0.95, 0.72, 0.1]),
-                    ("Blanc", [1., 1., 1.]),
+                    (locale.text("Noir"), [0.04, 0.06, 0.1]),
+                    (locale.text("Gris"), [0.38, 0.42, 0.48]),
+                    (locale.text("Bleu"), [0.13, 0.33, 0.95]),
+                    (locale.text("Violet"), [0.51, 0.22, 0.83]),
+                    (locale.text("Rose"), [0.9, 0.1, 0.38]),
+                    (locale.text("Rouge"), [0.8, 0.06, 0.04]),
+                    (locale.text("Orange"), [0.95, 0.4, 0.08]),
+                    (locale.text("Vert"), [0.02, 0.52, 0.34]),
+                    (locale.text("Turquoise"), [0.0, 0.55, 0.63]),
+                    (locale.text("Brun"), [0.48, 0.27, 0.14]),
+                    (locale.text("Jaune"), [0.95, 0.72, 0.1]),
+                    (locale.text("Blanc"), [1., 1., 1.]),
                 ]
                 .into_iter()
                 .enumerate()
@@ -670,18 +672,19 @@ impl App {
                 }
             });
         ui.horizontal(|ui| {
-            ui.label("Personnalisée");
+            ui.label(locale.text("Personnalisée"));
             changed |= ui.color_edit_button_rgb(color).changed();
         });
         changed
     }
     pub(super) fn commit_text_selection(&mut self, s: &Selection) -> Result<Target> {
+        let locale = self.locale;
         let p = self
             .editor
             .as_ref()
             .and_then(|e| e.info.pages.get(s.page))
             .cloned()
-            .ok_or("Page introuvable.")?;
+            .ok_or_else(|| locale.text("Page introuvable.").to_owned())?;
         let mut data = s.data(&p);
         if data.spans.is_empty() && s.typing != Default::default() {
             pdfnorris::rich::apply(&mut data.spans, 0..data.text.len(), &s.typing);
@@ -707,7 +710,7 @@ impl App {
                 })
                 .is_some();
         let Some(e) = &mut self.editor else {
-            return Err("Aucun document.".into());
+            return Err(self.locale.text("Aucun document.").into());
         };
         let mut target = s.target;
         let apply =
@@ -788,7 +791,11 @@ impl App {
 
 /// Presets close the menu and return to the text caret. Custom input keeps its
 /// own focus until Enter, so typing a value never redirects digits into the PDF.
-fn font_size_picker(ui: &mut egui::Ui, size: &mut f64) -> (bool, bool) {
+fn font_size_picker(
+    ui: &mut egui::Ui,
+    size: &mut f64,
+    locale: super::i18n::Locale,
+) -> (bool, bool) {
     let label = |value: f64| {
         let value = format!("{value:.2}");
         format!("{} pt", value.trim_end_matches('0').trim_end_matches('.')).replace('.', ",")
@@ -802,7 +809,7 @@ fn font_size_picker(ui: &mut egui::Ui, size: &mut f64) -> (bool, bool) {
         .selected_text(label(*size))
         .show_ui(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Autre");
+                ui.label(locale.text("Autre"));
                 let custom = ui.add(
                     egui::DragValue::new(size)
                         .range(4.0..=200.)
@@ -823,7 +830,7 @@ fn font_size_picker(ui: &mut egui::Ui, size: &mut f64) -> (bool, bool) {
                     egui::WidgetInfo::labeled(
                         egui::WidgetType::DragValue,
                         true,
-                        "Autre taille de police",
+                        locale.text("Autre taille de police"),
                     )
                 });
                 changed |= custom.changed();
@@ -852,7 +859,7 @@ fn font_size_picker(ui: &mut egui::Ui, size: &mut f64) -> (bool, bool) {
         let mut info = egui::WidgetInfo::labeled(
             egui::WidgetType::ComboBox,
             true,
-            "Choisir une taille de police",
+            locale.text("Choisir une taille de police"),
         );
         info.current_text_value = Some(label(*size));
         info
@@ -860,17 +867,21 @@ fn font_size_picker(ui: &mut egui::Ui, size: &mut f64) -> (bool, bool) {
     (changed, finished)
 }
 
-fn line_spacing_picker(ui: &mut egui::Ui, spacing: &mut Option<f64>) -> (bool, bool) {
+fn line_spacing_picker(
+    ui: &mut egui::Ui,
+    spacing: &mut Option<f64>,
+    locale: super::i18n::Locale,
+) -> (bool, bool) {
     let label = |v: f64| format!("{v}").replace('.', ",");
     let mut changed = false;
     let mut finished = false;
     let response = egui::ComboBox::from_id_salt("line-spacing")
         .width(106.)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .selected_text(spacing.map_or_else(|| "D’origine".into(), label))
+        .selected_text(spacing.map_or_else(|| locale.text("D’origine").into(), label))
         .show_ui(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Autre");
+                ui.label(locale.text("Autre"));
                 let mut value = spacing.unwrap_or(1.5);
                 let custom = ui.add(
                     egui::DragValue::new(&mut value)
@@ -885,7 +896,11 @@ fn line_spacing_picker(ui: &mut egui::Ui, spacing: &mut Option<f64>) -> (bool, b
                         }),
                 );
                 custom.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, "Autre interligne")
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::DragValue,
+                        true,
+                        locale.text("Autre interligne"),
+                    )
                 });
                 if custom.changed() {
                     *spacing = Some(value);
@@ -910,12 +925,16 @@ fn line_spacing_picker(ui: &mut egui::Ui, spacing: &mut Option<f64>) -> (bool, b
             }
         });
     response.response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Choisir un interligne")
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::ComboBox,
+            true,
+            locale.text("Choisir un interligne"),
+        )
     });
     (changed, finished)
 }
 
-fn friendly_font_name(name: &str) -> String {
+fn friendly_font_name(locale: super::i18n::Locale, name: &str) -> String {
     let raw = name.split_once('+').map_or(name, |(_, n)| n);
     let family = if raw.contains("TimesNewRoman") {
         "Times New Roman"
@@ -925,9 +944,9 @@ fn friendly_font_name(name: &str) -> String {
         return raw.to_string();
     };
     let style = match (raw.contains("Bold"), raw.contains("Italic")) {
-        (true, true) => " — Gras italique",
-        (true, false) => " — Gras",
-        (false, true) => " — Italique",
+        (true, true) => locale.text(" — Gras italique"),
+        (true, false) => locale.text(" — Gras"),
+        (false, true) => locale.text(" — Italique"),
         _ => "",
     };
     format!("{family}{style}")

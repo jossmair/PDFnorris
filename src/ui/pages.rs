@@ -216,7 +216,7 @@ impl App {
             let count = self.editor.as_ref().map_or(0, |e| e.info.pages.len());
             let selected = self.selected_pages().len();
             if selected > 1 {
-                ui.label(format!("{selected} pages sélectionnées"));
+                ui.label(locale.page_selection_count(selected));
                 ui.separator();
             }
             let mut action = None;
@@ -250,7 +250,11 @@ impl App {
                         for index in 0..self.documents.len() {
                             if index != self.active_document
                                 && ui
-                                    .button(format!("Copier dans {}", self.document_label(index)))
+                                    .button(format!(
+                                        "{} {}",
+                                        locale.text("Copier dans"),
+                                        self.document_label(index)
+                                    ))
                                     .clicked()
                             {
                                 copy_to = Some(index);
@@ -546,7 +550,7 @@ impl App {
             }
         });
         ui.separator();
-        ui.label(egui::RichText::new("Position").size(11.));
+        ui.label(egui::RichText::new(locale.text("Position")).size(11.));
         ui.horizontal(|ui| {
             ui.scope(|ui| {
                 ui.spacing_mut().interact_size.x = cell;
@@ -625,12 +629,13 @@ impl App {
         }
     }
     pub(super) fn pick_append_pdfs(&mut self) {
+        let locale = self.locale;
         if self.workspace != Workspace::Pages || !self.finish_text() || !self.permit() {
             return;
         }
         if let Some(paths) = rfd::FileDialog::new()
-            .set_title("Ajouter un ou plusieurs PDF à la fin")
-            .add_filter("Documents PDF", &["pdf"])
+            .set_title(locale.text("Ajouter un ou plusieurs PDF à la fin"))
+            .add_filter(locale.text("Documents PDF"), &["pdf"])
             .pick_files()
         {
             self.append_pdf_paths(&paths);
@@ -751,6 +756,7 @@ impl App {
             return false;
         };
         let ctx = ui.ctx();
+        let locale = self.locale;
         let released = ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
         let pos = ctx.pointer_interact_pos();
         let inside = pos.is_some_and(|pos| overview.inner_rect.contains(pos));
@@ -817,8 +823,8 @@ impl App {
             let label = target.map_or_else(
                 || {
                     self.page_drop_document.map_or_else(
-                        || format!("{} page(s)", selected.len()),
-                        |_| format!("Copier {} page(s)", selected.len()),
+                        || locale.page_drag_count(selected.len(), false),
+                        |_| locale.page_drag_count(selected.len(), true),
                     )
                 },
                 |t| {
