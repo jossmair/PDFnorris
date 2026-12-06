@@ -168,6 +168,7 @@ impl Printing {
 
 impl App {
     pub(super) fn print_dialog(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         let count = self.editor.as_ref().map_or(0, |e| e.info.pages.len());
         let name = self.document_label(self.active_document);
         let mut send = false;
@@ -196,7 +197,7 @@ impl App {
                     icons::draw(ui.painter(), Icon::Print, rect, icons::ACCENT);
                     ui.vertical(|ui| {
                         ui.label(
-                            egui::RichText::new("Imprimer")
+                            egui::RichText::new(locale.text("Imprimer"))
                                 .strong()
                                 .size(23.)
                                 .color(icons::INK),
@@ -212,12 +213,14 @@ impl App {
                     .max_height((ctx.content_rect().height() - 190.).max(120.))
                     .show(ui, |ui| {
                         ui.add_enabled_ui(!self.printing.busy, |ui| {
-                            ui.strong("Imprimante");
+                            ui.strong(locale.text("Imprimante"));
                             let selected = self
                                 .printing
                                 .printers
                                 .get(self.printing.selected)
-                                .map_or("Aucune imprimante disponible", |p| p.name.as_str());
+                                .map_or(locale.text("Aucune imprimante disponible"), |p| {
+                                    p.name.as_str()
+                                });
                             let old = self.printing.selected;
                             egui::ComboBox::from_id_salt("print-printer")
                                 .width(ui.available_width())
@@ -261,29 +264,36 @@ impl App {
                                 .num_columns(2)
                                 .spacing(Vec2::new(22., 10.))
                                 .show(ui, |ui| {
-                                    ui.label("Pages");
+                                    ui.label(locale.text("Pages"));
                                     ui.vertical(|ui| {
                                         egui::ComboBox::from_id_salt("print-pages")
                                             .selected_text(match self.printing.pages {
-                                                Pages::All => "Toutes les pages",
-                                                Pages::Current => "Page actuelle",
-                                                Pages::Custom => "Plage personnalisée",
+                                                Pages::All => locale.text("Toutes les pages"),
+                                                Pages::Current => locale.text("Page actuelle"),
+                                                Pages::Custom => locale.text("Plage personnalisée"),
                                             })
                                             .show_ui(ui, |ui| {
                                                 ui.selectable_value(
                                                     &mut self.printing.pages,
                                                     Pages::All,
-                                                    format!("Toutes les pages · {count}"),
+                                                    format!(
+                                                        "{} · {count}",
+                                                        locale.text("Toutes les pages")
+                                                    ),
                                                 );
                                                 ui.selectable_value(
                                                     &mut self.printing.pages,
                                                     Pages::Current,
-                                                    format!("Page actuelle · {}", self.page + 1),
+                                                    format!(
+                                                        "{} · {}",
+                                                        locale.text("Page actuelle"),
+                                                        self.page + 1
+                                                    ),
                                                 );
                                                 ui.selectable_value(
                                                     &mut self.printing.pages,
                                                     Pages::Custom,
-                                                    "Plage personnalisée",
+                                                    locale.text("Plage personnalisée"),
                                                 );
                                             });
                                         if self.printing.pages == Pages::Custom {
@@ -291,7 +301,7 @@ impl App {
                                                 egui::TextEdit::singleline(
                                                     &mut self.printing.range,
                                                 )
-                                                .hint_text("Ex. : 1-3, 5, 8")
+                                                .hint_text(locale.text("Ex. : 1-3, 5, 8"))
                                                 .desired_width(230.),
                                             );
                                             if let Err(error) = pdfnorris::print_pages::parse(
@@ -306,28 +316,28 @@ impl App {
                                         }
                                     });
                                     ui.end_row();
-                                    ui.label("Exemplaires");
+                                    ui.label(locale.text("Exemplaires"));
                                     ui.add(
                                         egui::DragValue::new(&mut self.printing.copies)
                                             .range(1..=99),
                                     )
-                                    .on_hover_text("Nombre d’exemplaires");
+                                    .on_hover_text(locale.text("Nombre d’exemplaires"));
                                     ui.end_row();
-                                    ui.label("Couleur");
+                                    ui.label(locale.text("Couleur"));
                                     ui.horizontal(|ui| {
                                         ui.selectable_value(
                                             &mut self.printing.grayscale,
                                             false,
-                                            "Couleur",
+                                            locale.text("Couleur"),
                                         );
                                         ui.selectable_value(
                                             &mut self.printing.grayscale,
                                             true,
-                                            "Noir et blanc",
+                                            locale.text("Noir et blanc"),
                                         );
                                     });
                                     ui.end_row();
-                                    ui.label("Impression");
+                                    ui.label(locale.text("Impression"));
                                     let duplex_available = self
                                         .printing
                                         .printers
@@ -336,53 +346,57 @@ impl App {
                                     egui::ComboBox::from_id_salt("print-duplex")
                                         .width(280.)
                                         .selected_text(match self.printing.duplex {
-                                            craft_print::Duplex::Off => "Recto uniquement",
+                                            craft_print::Duplex::Off => {
+                                                locale.text("Recto uniquement")
+                                            }
                                             craft_print::Duplex::LongEdge => {
-                                                "Recto verso · bord long"
+                                                locale.text("Recto verso · bord long")
                                             }
                                             craft_print::Duplex::ShortEdge => {
-                                                "Recto verso · bord court"
+                                                locale.text("Recto verso · bord court")
                                             }
                                         })
                                         .show_ui(ui, |ui| {
                                             ui.selectable_value(
                                                 &mut self.printing.duplex,
                                                 craft_print::Duplex::Off,
-                                                "Recto uniquement",
+                                                locale.text("Recto uniquement"),
                                             );
                                             ui.add_enabled_ui(duplex_available, |ui| {
                                                 ui.selectable_value(
                                                     &mut self.printing.duplex,
                                                     craft_print::Duplex::LongEdge,
-                                                    "Recto verso · bord long",
+                                                    locale.text("Recto verso · bord long"),
                                                 );
                                                 ui.selectable_value(
                                                     &mut self.printing.duplex,
                                                     craft_print::Duplex::ShortEdge,
-                                                    "Recto verso · bord court",
+                                                    locale.text("Recto verso · bord court"),
                                                 );
                                             });
                                         });
                                     ui.end_row();
-                                    ui.label("Taille");
+                                    ui.label(locale.text("Taille"));
                                     egui::ComboBox::from_id_salt("print-scaling")
                                         .width(280.)
                                         .selected_text(match self.printing.scaling {
                                             craft_print::Scaling::ShrinkToFit => {
-                                                "Adapter à la zone imprimable"
+                                                locale.text("Adapter à la zone imprimable")
                                             }
-                                            craft_print::Scaling::Exact => "Taille réelle · 100 %",
+                                            craft_print::Scaling::Exact => {
+                                                locale.text("Taille réelle · 100 %")
+                                            }
                                         })
                                         .show_ui(ui, |ui| {
                                             ui.selectable_value(
                                                 &mut self.printing.scaling,
                                                 craft_print::Scaling::ShrinkToFit,
-                                                "Adapter à la zone imprimable",
+                                                locale.text("Adapter à la zone imprimable"),
                                             );
                                             ui.selectable_value(
                                                 &mut self.printing.scaling,
                                                 craft_print::Scaling::Exact,
-                                                "Taille réelle · 100 %",
+                                                locale.text("Taille réelle · 100 %"),
                                             );
                                         });
                                     ui.end_row();
@@ -399,9 +413,9 @@ impl App {
                         } else {
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(
+                                    egui::RichText::new(locale.text(
                                         "Vos modifications sont incluses dans l’impression.",
-                                    )
+                                    ))
                                     .size(12.)
                                     .color(Color32::from_rgb(87, 107, 139)),
                                 )
@@ -412,7 +426,10 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     close = ui
-                        .add_sized([110., 36.], egui::Button::new("Fermer").corner_radius(8.))
+                        .add_sized(
+                            [110., 36.],
+                            egui::Button::new(locale.text("Fermer")).corner_radius(8.),
+                        )
                         .clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         send = ui
@@ -428,7 +445,7 @@ impl App {
                                         .is_ok()),
                                 // The selected range is validated again before submission.
                                 egui::Button::new(
-                                    egui::RichText::new("Imprimer")
+                                    egui::RichText::new(locale.text("Imprimer"))
                                         .strong()
                                         .color(Color32::WHITE),
                                 )

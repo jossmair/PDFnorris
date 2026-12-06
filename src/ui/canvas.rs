@@ -30,6 +30,7 @@ impl App {
         }
     }
     pub(super) fn document_canvas(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
         let ctx = root.ctx().clone();
         let mut visible = Vec::new();
         let mut surfaces = Vec::new();
@@ -56,19 +57,29 @@ impl App {
                             .max_rect(signature)
                             .layout(egui::Layout::top_down(egui::Align::Center)),
                     );
-                    header.add(
-                        egui::Image::from_bytes(
-                            "bytes://pdfnorris-welcome.png",
-                            include_bytes!("../../assets/pdfnorris-welcome.png").as_slice(),
-                        )
-                        .fit_to_exact_size(logo_size)
-                        .maintain_aspect_ratio(false)
-                        .alt_text(format!(
-                            "{} — {}",
-                            pdfnorris::APP_NAME,
-                            pdfnorris::SLOGAN
-                        )),
-                    );
+                    if locale == i18n::Locale::French {
+                        header.add(
+                            egui::Image::from_bytes(
+                                "bytes://pdfnorris-welcome.png",
+                                include_bytes!("../../assets/pdfnorris-welcome.png").as_slice(),
+                            )
+                            .fit_to_exact_size(logo_size)
+                            .maintain_aspect_ratio(false)
+                            .alt_text(format!(
+                                "{} — {}",
+                                pdfnorris::APP_NAME,
+                                locale.text(pdfnorris::SLOGAN)
+                            )),
+                        );
+                    } else {
+                        let (mark, _) = header.allocate_exact_size(
+                            Vec2::splat((logo_height * 0.6).min(100.)),
+                            egui::Sense::hover(),
+                        );
+                        icons::draw(header.painter(), Icon::Brand, mark, Color32::WHITE);
+                        header.strong(pdfnorris::APP_NAME);
+                        header.label(locale.text(pdfnorris::SLOGAN));
+                    }
                     ui.vertical_centered(|ui| {
                         ui.add_space(((welcome.height() - 170.) / 2.).max(12.));
                         let r = ui
@@ -76,18 +87,22 @@ impl App {
                             .0;
                         icons::draw(ui.painter(), Icon::Open, r, Color32::WHITE);
                         ui.add_space(16.);
-                        ui.heading("Ouvrir un document PDF");
+                        ui.heading(locale.text("Ouvrir un document PDF"));
                         ui.add_space(8.);
                         ui.label(
-                            egui::RichText::new(
+                            egui::RichText::new(locale.text(
                                 "Glissez votre PDF dans cette fenêtre ou choisissez un fichier.",
-                            )
+                            ))
                             .color(Color32::from_rgb(42, 61, 89)),
                         );
                         ui.add_space(18.);
-                        if icons::small(ui, Icon::Open, "Choisir un fichier…").clicked() {
+                        if icons::small(ui, Icon::Open, locale.text("Choisir un fichier…"))
+                            .clicked()
+                        {
                             self.pick_open();
                         }
+                        ui.add_space(12.);
+                        self.language_controls(ui);
                     });
                     return;
                 };

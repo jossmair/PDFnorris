@@ -6262,3 +6262,22 @@ fn background_page_import_keeps_tab_identity_and_cancels_a_ready_result() {
     }
     assert_eq!(std::fs::read(source).unwrap(), original_source);
 }
+
+#[test]
+fn language_picker_changes_the_main_accessible_controls_without_reopening_the_pdf() {
+    let (ctx, mut app) = setup();
+    ctx.enable_accesskit();
+    let original = app.editor.as_ref().unwrap().bytes.clone();
+    app.work.help_open = true;
+    for _ in 0..3 {
+        input_frame(&ctx, &mut app, vec![]);
+    }
+    p0_tab_to(&ctx, &mut app, "Español");
+    p0_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert_eq!(app.locale, i18n::Locale::Spanish);
+    p0_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let out = input_frame(&ctx, &mut app, vec![]);
+    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    assert!(nodes.iter().any(|(_, n)| n.label() == Some("Lectura")));
+    assert_eq!(app.editor.as_ref().unwrap().bytes, original);
+}

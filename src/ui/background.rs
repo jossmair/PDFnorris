@@ -384,6 +384,7 @@ impl App {
         }
     }
     pub(super) fn discard_dialog(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         if !self.work.discard_dialog {
             return;
         }
@@ -408,20 +409,21 @@ impl App {
                         .0;
                     icons::draw(ui.painter(), Icon::Brand, r, Color32::WHITE);
                     ui.label(
-                        egui::RichText::new("Enregistrer les modifications ?")
+                        egui::RichText::new(locale.text("Enregistrer les modifications ?"))
                             .size(19.)
                             .strong(),
                     );
                 });
                 ui.add_space(10.);
                 ui.label(egui::RichText::new(name).strong());
-                ui.label("Vos modifications ne sont pas encore enregistrées.");
+                ui.label(locale.text("Vos modifications ne sont pas encore enregistrées."));
                 ui.add_space(18.);
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new("Enregistrer").color(Color32::WHITE),
+                                egui::RichText::new(locale.text("Enregistrer"))
+                                    .color(Color32::WHITE),
                             )
                             .fill(Color32::from_rgb(190, 76, 5))
                             .min_size(Vec2::new(110., 34.)),
@@ -431,13 +433,18 @@ impl App {
                         choice = Some(rfd::MessageDialogResult::Yes);
                     }
                     if ui
-                        .add(egui::Button::new("Ne pas enregistrer").min_size(Vec2::new(140., 34.)))
+                        .add(
+                            egui::Button::new(locale.text("Ne pas enregistrer"))
+                                .min_size(Vec2::new(140., 34.)),
+                        )
                         .clicked()
                     {
                         choice = Some(rfd::MessageDialogResult::No);
                     }
                     if ui
-                        .add(egui::Button::new("Annuler").min_size(Vec2::new(85., 34.)))
+                        .add(
+                            egui::Button::new(locale.text("Annuler")).min_size(Vec2::new(85., 34.)),
+                        )
                         .clicked()
                     {
                         choice = Some(rfd::MessageDialogResult::Cancel);
@@ -609,14 +616,15 @@ impl App {
         }
     }
     pub(super) fn work_status(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
         let status = if self.work.exit_after_jobs {
-            Some("Fermeture après la fin des opérations…")
+            Some(locale.text("Fermeture après la fin des opérations…"))
         } else if self.work.importing.is_some() {
-            Some("Ajout de pages en cours ou prêt dans le PDF de destination…")
+            Some(locale.text("Ajout de pages en cours ou prêt dans le PDF de destination…"))
         } else if self.work.opening.is_some() || !self.work.paths.is_empty() {
-            Some("Ouverture du PDF…")
+            Some(locale.text("Ouverture du PDF…"))
         } else if self.work.saving.is_some() {
-            Some("Enregistrement…")
+            Some(locale.text("Enregistrement…"))
         } else {
             None
         };
@@ -627,15 +635,21 @@ impl App {
                     ui.spinner();
                     ui.label(status);
                     if let Some(index) = self.page_import_target()
-                        && ui.button("Afficher le PDF de destination").clicked()
+                        && ui
+                            .button(locale.text("Afficher le PDF de destination"))
+                            .clicked()
                     {
                         self.activate_document(index);
                     }
-                    if self.work.importing.is_some() && ui.button("Annuler l’ajout").clicked() {
+                    if self.work.importing.is_some()
+                        && ui.button(locale.text("Annuler l’ajout")).clicked()
+                    {
                         self.cancel_page_import();
                     }
 
-                    if self.work.exit_after_jobs && ui.button("Annuler la fermeture").clicked() {
+                    if self.work.exit_after_jobs
+                        && ui.button(locale.text("Annuler la fermeture")).clicked()
+                    {
                         self.work.exit_after_jobs = false;
                     }
                 });
