@@ -414,7 +414,10 @@ impl App {
         false
     }
     fn drawing_items(&mut self, page: usize) -> Result<Vec<Item>> {
-        let editor = self.editor.as_ref().ok_or("Aucun document.")?;
+        let editor = self
+            .editor
+            .as_ref()
+            .ok_or_else(|| self.locale.text("Aucun document.").to_owned())?;
         if let Some((bytes, items)) = self.drawing.inventory.get(&page) {
             if Arc::ptr_eq(bytes, &editor.bytes) {
                 return Ok(items.clone());
@@ -482,10 +485,11 @@ impl App {
         }
     }
     pub(super) fn drawing_panel(&mut self, ui: &mut egui::Ui) {
+        let locale = self.locale;
         ui.horizontal(|ui| {
-            ui.strong("Dessin");
+            ui.strong(locale.text("Dessin"));
             if icons::small(ui, Icon::Close, "")
-                .on_hover_text("Fermer le dessin")
+                .on_hover_text(locale.text("Fermer le dessin"))
                 .clicked()
             {
                 self.set_tool(ui.ctx(), Tool::Select);
@@ -502,7 +506,7 @@ impl App {
             if icons::chip(
                 ui,
                 pair.1,
-                pair.2,
+                locale.text(pair.2),
                 self.drawing.mode == pair.0 && self.drawing.square == pair.3,
             )
             .clicked()
@@ -520,7 +524,7 @@ impl App {
             }
         }
         ui.add_space(10.);
-        if icons::small(ui, Icon::Select, "Tout sélectionner").clicked() {
+        if icons::small(ui, Icon::Select, locale.text("Tout sélectionner")).clicked() {
             if let Some(e) = &self.editor {
                 match e.drawings(self.page) {
                     Ok(items) => {
@@ -537,7 +541,7 @@ impl App {
         if !self.drawing.selected.is_empty()
             && !self.drawing.linked_text
             && self.connected_table().is_some()
-            && ui.button("Sélectionner le tableau").clicked()
+            && ui.button(locale.text("Sélectionner le tableau")).clicked()
         {
             self.select_connected_table();
         }
@@ -580,28 +584,28 @@ impl App {
                 .iter()
                 .all(|i| i.drawing.kind == Kind::FilledRectangle);
         ui.label(if filled {
-            "Couleur du fond"
+            locale.text("Couleur du fond")
         } else {
-            "Couleur du trait"
+            locale.text("Couleur du trait")
         });
         let color_changed = self.palette(ui, &mut color);
         ui.add_space(6.);
         if !filled {
-            ui.label("Épaisseur");
+            ui.label(locale.text("Épaisseur"));
         }
         let width_changed = if filled {
             false
         } else {
-            super::drawing_style::width_picker(ui, &mut width)
+            super::drawing_style::width_picker(ui, &mut width, locale)
         };
         ui.add_space(6.);
         if !filled {
-            ui.label("Type de trait");
+            ui.label(locale.text("Type de trait"));
         }
         let style_changed = if filled {
             false
         } else {
-            super::drawing_style::style_picker(ui, &mut style, allow_double)
+            super::drawing_style::style_picker(ui, &mut style, allow_double, locale)
         };
         if selected.is_empty() {
             self.drawing.width = width;
@@ -616,13 +620,13 @@ impl App {
                 .is_some_and(|i| i.drawing.kind == Kind::Table)
         {
             ui.horizontal(|ui| {
-                ui.label("Lignes");
+                ui.label(locale.text("Lignes"));
                 table_changed |= ui
                     .add(egui::DragValue::new(&mut self.drawing.rows).range(1..=100))
                     .changed();
             });
             ui.horizontal(|ui| {
-                ui.label("Colonnes");
+                ui.label(locale.text("Colonnes"));
                 table_changed |= ui
                     .add(egui::DragValue::new(&mut self.drawing.columns).range(1..=100))
                     .changed();
@@ -633,7 +637,7 @@ impl App {
             let points = selected[0].drawing.view_points(&p);
             let mut length =
                 (points[1][0] - points[0][0]).hypot(points[1][1] - points[0][1]) as f64;
-            ui.label("Longueur");
+            ui.label(locale.text("Longueur"));
             if ui
                 .add(
                     egui::DragValue::new(&mut length)
@@ -664,7 +668,9 @@ impl App {
         if !selected.is_empty() {
             if selected.len() == 1
                 && matches!(selected[0].drawing.kind, Kind::Table | Kind::Rectangle)
-                && ui.button("Modifier les traits séparément").clicked()
+                && ui
+                    .button(locale.text("Modifier les traits séparément"))
+                    .clicked()
                 && self.permit()
             {
                 let page = self.drawing.page;
@@ -691,7 +697,11 @@ impl App {
                 }
                 return;
             }
-            ui.label(format!("{} élément(s) sélectionné(s)", selected.len()));
+            ui.label(
+                locale
+                    .text("{count} élément(s) sélectionné(s)")
+                    .replace("{count}", &selected.len().to_string()),
+            );
             for pair in [
                 [
                     (Icon::Previous, "Gauche", -5., 0.),
@@ -701,7 +711,7 @@ impl App {
             ] {
                 ui.horizontal(|ui| {
                     for (icon, label, dx, dy) in pair {
-                        if icons::small(ui, icon, label).clicked() {
+                        if icons::small(ui, icon, locale.text(label)).clicked() {
                             let a = p.view_to_user(0., 0.);
                             let b = p.view_to_user(dx, dy);
                             for item in &mut selected {
@@ -715,9 +725,9 @@ impl App {
             }
             if ui
                 .button(if self.drawing.linked_text {
-                    "Supprimer le tableau"
+                    locale.text("Supprimer le tableau")
                 } else {
-                    "Supprimer la sélection"
+                    locale.text("Supprimer la sélection")
                 })
                 .clicked()
             {

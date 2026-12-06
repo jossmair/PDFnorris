@@ -205,6 +205,7 @@ impl App {
         }
     }
     pub(super) fn page_context_menu(&mut self, response: &egui::Response, page: usize) {
+        let locale = self.locale;
         if response.secondary_clicked() && !self.page_selection.contains(page, self.page) {
             self.select_thumbnail(page, Modifiers::NONE);
         }
@@ -215,17 +216,17 @@ impl App {
             let count = self.editor.as_ref().map_or(0, |e| e.info.pages.len());
             let selected = self.selected_pages().len();
             if selected > 1 {
-                ui.label(format!("{selected} pages sélectionnées"));
+                ui.label(locale.page_selection_count(selected));
                 ui.separator();
             }
             let mut action = None;
             for (id, label) in [
-                "Ajouter une page blanche",
-                "Dupliquer",
-                "Supprimer",
-                "Tourner à gauche",
-                "Tourner à droite",
-                "Extraire vers un nouveau PDF",
+                locale.text("Ajouter une page blanche"),
+                locale.text("Dupliquer"),
+                locale.text("Supprimer"),
+                locale.text("Tourner à gauche"),
+                locale.text("Tourner à droite"),
+                locale.text("Extraire vers un nouveau PDF"),
             ]
             .iter()
             .enumerate()
@@ -245,11 +246,15 @@ impl App {
             if self.documents.len() > 1 {
                 let mut copy_to = None;
                 ui.add_enabled_ui(self.editor.as_ref().is_some_and(Editor::can_copy), |ui| {
-                    ui.menu_button("Copier vers un autre PDF", |ui| {
+                    ui.menu_button(locale.text("Copier vers un autre PDF"), |ui| {
                         for index in 0..self.documents.len() {
                             if index != self.active_document
                                 && ui
-                                    .button(format!("Copier dans {}", self.document_label(index)))
+                                    .button(format!(
+                                        "{} {}",
+                                        locale.text("Copier dans"),
+                                        self.document_label(index)
+                                    ))
                                     .clicked()
                             {
                                 copy_to = Some(index);
@@ -269,14 +274,14 @@ impl App {
             let key = egui::Id::new(("page-menu-position", page));
             destination = ui.ctx().data_mut(|d| *d.get_temp_mut_or(key, destination));
             ui.horizontal(|ui| {
-                ui.label("Déplacer à la page");
+                ui.label(locale.text("Déplacer à la page"));
                 ui.add(
                     egui::DragValue::new(&mut destination)
                         .range(1..=count.saturating_sub(selected).saturating_add(1).max(1)),
                 );
             });
             ui.ctx().data_mut(|d| d.insert_temp(key, destination));
-            if ui.button("Déplacer").clicked() {
+            if ui.button(locale.text("Déplacer")).clicked() {
                 self.move_current_page(destination.saturating_sub(1));
                 ui.close();
             }
@@ -485,6 +490,7 @@ impl App {
         self.jump = Some(page);
     }
     pub(super) fn page_controls(&mut self, ui: &mut egui::Ui, cell: f32) {
+        let locale = self.locale;
         let count = self.editor.as_ref().map_or(0, |e| e.info.pages.len());
         let action = |ui: &mut egui::Ui, icon, label: &str, enabled| {
             icons::button(ui, icon, label, false, enabled, cell)
@@ -494,16 +500,26 @@ impl App {
         if action(
             ui,
             Icon::AddPdf,
-            "Ajouter des PDF à la fin · Ctrl+Maj+O",
+            locale.text("Ajouter des PDF à la fin · Ctrl+Maj+O"),
             count > 0,
         ) {
             self.pick_append_pdfs();
         }
         ui.horizontal(|ui| {
-            if action(ui, Icon::RotateLeft, "Tourner à gauche · 90°", count > 0) {
+            if action(
+                ui,
+                Icon::RotateLeft,
+                locale.text("Tourner à gauche · 90°"),
+                count > 0,
+            ) {
                 self.rotate_current_page(-90);
             }
-            if action(ui, Icon::RotateRight, "Tourner à droite · 90°", count > 0) {
+            if action(
+                ui,
+                Icon::RotateRight,
+                locale.text("Tourner à droite · 90°"),
+                count > 0,
+            ) {
                 self.rotate_current_page(90);
             }
         });
@@ -516,15 +532,25 @@ impl App {
             );
         });
         ui.horizontal(|ui| {
-            if action(ui, Icon::Previous, "Avancer cette page", self.page > 0) {
+            if action(
+                ui,
+                Icon::Previous,
+                locale.text("Avancer cette page"),
+                self.page > 0,
+            ) {
                 self.move_current_page(self.page.saturating_sub(1));
             }
-            if action(ui, Icon::Next, "Reculer cette page", self.page + 1 < count) {
+            if action(
+                ui,
+                Icon::Next,
+                locale.text("Reculer cette page"),
+                self.page + 1 < count,
+            ) {
                 self.move_current_page((self.page + 1).min(count.saturating_sub(1)));
             }
         });
         ui.separator();
-        ui.label(egui::RichText::new("Position").size(11.));
+        ui.label(egui::RichText::new(locale.text("Position")).size(11.));
         ui.horizontal(|ui| {
             ui.scope(|ui| {
                 ui.spacing_mut().interact_size.x = cell;
@@ -541,12 +567,17 @@ impl App {
                     egui::WidgetInfo::labeled(
                         egui::WidgetType::DragValue,
                         count > 0,
-                        "Nouvelle position de la page",
+                        locale.text("Nouvelle position de la page"),
                     )
                 });
-                field.on_hover_text("Nouvelle position de la page");
+                field.on_hover_text(locale.text("Nouvelle position de la page"));
             });
-            if action(ui, Icon::Apply, "Appliquer cette position", count > 0) {
+            if action(
+                ui,
+                Icon::Apply,
+                locale.text("Appliquer cette position"),
+                count > 0,
+            ) {
                 self.move_current_page(self.page_destination.saturating_sub(1));
             }
         });
@@ -598,12 +629,13 @@ impl App {
         }
     }
     pub(super) fn pick_append_pdfs(&mut self) {
+        let locale = self.locale;
         if self.workspace != Workspace::Pages || !self.finish_text() || !self.permit() {
             return;
         }
         if let Some(paths) = rfd::FileDialog::new()
-            .set_title("Ajouter un ou plusieurs PDF à la fin")
-            .add_filter("Documents PDF", &["pdf"])
+            .set_title(locale.text("Ajouter un ou plusieurs PDF à la fin"))
+            .add_filter(locale.text("Documents PDF"), &["pdf"])
             .pick_files()
         {
             self.append_pdf_paths(&paths);
@@ -724,6 +756,7 @@ impl App {
             return false;
         };
         let ctx = ui.ctx();
+        let locale = self.locale;
         let released = ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
         let pos = ctx.pointer_interact_pos();
         let inside = pos.is_some_and(|pos| overview.inner_rect.contains(pos));
@@ -790,8 +823,8 @@ impl App {
             let label = target.map_or_else(
                 || {
                     self.page_drop_document.map_or_else(
-                        || format!("{} page(s)", selected.len()),
-                        |_| format!("Copier {} page(s)", selected.len()),
+                        || locale.page_drag_count(selected.len(), false),
+                        |_| locale.page_drag_count(selected.len(), true),
                     )
                 },
                 |t| {

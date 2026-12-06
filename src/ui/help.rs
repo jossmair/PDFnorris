@@ -2,6 +2,7 @@ use super::*;
 
 impl App {
     pub(super) fn help_dialog(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         if !self.work.help_open {
             if self.work.help_was_open {
                 if let Some(id) = self.work.help_return_focus.take() {
@@ -46,8 +47,10 @@ impl App {
                                 );
                                 if !compact {
                                     ui.label(
-                                        egui::RichText::new("Les bons gestes, à portée de main.")
-                                            .color(Color32::from_rgb(96, 109, 127)),
+                                        egui::RichText::new(
+                                            locale.text("Les bons gestes, à portée de main."),
+                                        )
+                                        .color(Color32::from_rgb(96, 109, 127)),
                                     );
                                 }
                             });
@@ -57,7 +60,7 @@ impl App {
                                     let close = icons::button(
                                         ui,
                                         Icon::Close,
-                                        "Fermer l’aide",
+                                        locale.text("Fermer l’aide"),
                                         false,
                                         true,
                                         32.,
@@ -80,13 +83,13 @@ impl App {
                         .max_height(height)
                         .show(ui, |ui| {
                             self.help_preferences(ui);
-                            Self::help_details(ui);
+                            Self::help_details(ui, locale);
                         });
                 } else {
                     egui::ScrollArea::vertical()
                         .id_salt("help-details")
                         .max_height(((ctx.content_rect().height() - 64.).min(600.) - 240.).max(1.))
-                        .show(ui, Self::help_details);
+                        .show(ui, |ui| Self::help_details(ui, locale));
                     self.help_preferences(ui);
                 }
             });
@@ -94,55 +97,55 @@ impl App {
             self.work.help_open = false;
         }
     }
-    fn help_details(ui: &mut egui::Ui) {
+    fn help_details(ui: &mut egui::Ui, locale: i18n::Locale) {
         for (title, items) in [
             (
-                "MODIFIER VOTRE DOCUMENT",
+                locale.text("MODIFIER VOTRE DOCUMENT"),
                 vec![
                     (
                         Icon::Edit,
-                        "Corriger un texte",
-                        "Cliquez dans le texte. Double-cliquez une image pour reconnaître son texte.",
+                        locale.text("Corriger un texte"),
+                        locale.text("Cliquez dans le texte. Double-cliquez une image pour reconnaître son texte."),
                     ),
                     (
                         Icon::Text,
-                        "Ajouter du texte",
-                        "Glissez pour dessiner le cadre, puis écrivez.",
+                        locale.text("Ajouter du texte"),
+                        locale.text("Glissez pour dessiner le cadre, puis écrivez."),
                     ),
                     (
                         Icon::Select,
-                        "Sélectionner et déplacer",
-                        "Glissez un rectangle autour des objets, puis déplacez la sélection.",
+                        locale.text("Sélectionner et déplacer"),
+                        locale.text("Glissez un rectangle autour des objets, puis déplacez la sélection."),
                     ),
                     (
                         Icon::Drawing,
-                        "Dessiner et créer un tableau",
-                        "Choisissez une forme ; sa couleur et son épaisseur se règlent à droite.",
+                        locale.text("Dessiner et créer un tableau"),
+                        locale.text("Choisissez une forme ; sa couleur et son épaisseur se règlent à droite."),
                     ),
                 ],
             ),
             (
-                "LIRE ET ORGANISER",
+                locale.text("LIRE ET ORGANISER"),
                 vec![
                     (
                         Icon::Hand,
-                        "Déplacer la vue",
-                        "Avec la main, glissez la page pour parcourir le PDF.",
+                        locale.text("Déplacer la vue"),
+                        locale.text("Avec la main, glissez la page pour parcourir le PDF."),
                     ),
                     (
                         Icon::Highlight,
-                        "Surligner et commenter",
-                        "Les deux outils sont disponibles en Lecture.",
+                        locale.text("Surligner et commenter"),
+                        locale.text("Les deux outils sont disponibles en Lecture."),
                     ),
                     (
                         Icon::Page,
-                        "Réorganiser les pages",
-                        "Glissez les miniatures. Pour un autre PDF, survolez son onglet puis déposez entre ses miniatures.",
+                        locale.text("Réorganiser les pages"),
+                        locale.text("Glissez les miniatures. Pour un autre PDF, survolez son onglet puis déposez entre ses miniatures."),
                     ),
                     (
                         Icon::Fullscreen,
-                        "Lire en plein écran",
-                        "F11 pour entrer ; Échap pour quitter. Tab révèle les onglets et le zoom au clavier ; ils apparaissent aussi au survol.",
+                        locale.text("Lire en plein écran"),
+                        locale.text("F11 pour entrer ; Échap pour quitter. Tab révèle les onglets et le zoom au clavier ; ils apparaissent aussi au survol."),
                     ),
                 ],
             ),
@@ -184,11 +187,11 @@ impl App {
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             for (icon, key, label) in [
-                (Icon::Open, "Ctrl+O", "Ouvrir"),
-                (Icon::Save, "Ctrl+S", "Enregistrer"),
-                (Icon::Search, "Ctrl+F", "Rechercher"),
-                (Icon::Undo, "Ctrl+Z", "Annuler"),
-                (Icon::Redo, "Ctrl+Y", "Rétablir"),
+                (Icon::Open, "Ctrl+O", locale.text("Ouvrir")),
+                (Icon::Save, "Ctrl+S", locale.text("Enregistrer")),
+                (Icon::Search, "Ctrl+F", locale.text("Rechercher")),
+                (Icon::Undo, "Ctrl+Z", locale.text("Annuler")),
+                (Icon::Redo, "Ctrl+Y", locale.text("Rétablir")),
             ] {
                 ui.allocate_ui(Vec2::new(190., 30.), |ui| {
                     ui.horizontal(|ui| {
@@ -215,6 +218,8 @@ impl App {
         });
     }
     fn help_preferences(&mut self, ui: &mut egui::Ui) {
+        let locale = self.locale;
+        self.language_controls(ui);
         ui.add_space(8.);
         self.interface_size_controls(ui);
         if !self.work.journal.entries.is_empty() {
@@ -227,7 +232,7 @@ impl App {
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,
                     ui.is_enabled(),
-                    "Reprendre un document",
+                    locale.text("Reprendre un document"),
                 )
             });
             if response.has_focus() {
@@ -254,7 +259,7 @@ impl App {
             ui.painter().text(
                 rect.min + Vec2::new(46., 22.),
                 egui::Align2::LEFT_CENTER,
-                "Reprendre un document",
+                locale.text("Reprendre un document"),
                 egui::FontId::proportional(13.),
                 icons::INK,
             );

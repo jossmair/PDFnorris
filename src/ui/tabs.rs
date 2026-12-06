@@ -26,6 +26,7 @@ impl App {
         };
     }
     pub(super) fn tabs(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
         let ctx = root.ctx().clone();
         self.page_drop_document = None;
         if self.tab_drag.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
@@ -52,16 +53,19 @@ impl App {
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::Button,
                             ui.is_enabled(),
-                            "Aide et réglages · F1",
+                            locale.text("Aide et réglages · F1"),
                         )
                     });
-                    if response.on_hover_text("Aide et réglages · F1").clicked() {
+                    if response
+                        .on_hover_text(locale.text("Aide et réglages · F1"))
+                        .clicked()
+                    {
                         self.work.help_open = true;
                     }
                     for (tab, label) in [
-                        (Workspace::Read, "Lecture"),
-                        (Workspace::Edit, "Modifier"),
-                        (Workspace::Pages, "Pages"),
+                        (Workspace::Read, locale.text("Lecture")),
+                        (Workspace::Edit, locale.text("Modifier")),
+                        (Workspace::Pages, locale.text("Pages")),
                     ] {
                         if ui
                             .add(
@@ -97,6 +101,7 @@ impl App {
                                 for index in 0..self.documents.len() {
                                     let label = self.document_label(index);
                                     let dirty = self.document_dirty(index);
+                                    let close_label = locale.close_document(&label);
                                     let frame = egui::Frame::new()
                                         .fill(if index == self.active_document {
                                             Color32::from_rgb(42, 61, 89)
@@ -140,12 +145,12 @@ impl App {
                                                 if icons::button(
                                                     ui,
                                                     Icon::Close,
-                                                    &format!("Fermer {label}"),
+                                                    &close_label,
                                                     false,
                                                     true,
                                                     30.,
                                                 )
-                                                .on_hover_text(format!("Fermer {label}"))
+                                                .on_hover_text(close_label)
                                                 .clicked()
                                                 {
                                                     close = Some(index);
@@ -179,10 +184,13 @@ impl App {
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::Button,
                             true,
-                            "Ouvrir un autre PDF",
+                            locale.text("Ouvrir un autre PDF"),
                         )
                     });
-                    if add.on_hover_text("Ouvrir un autre PDF · Ctrl+O").clicked() {
+                    if add
+                        .on_hover_text(locale.text("Ouvrir un autre PDF · Ctrl+O"))
+                        .clicked()
+                    {
                         self.pick_open();
                     }
                     if self.page_drag.is_some() {
@@ -310,16 +318,16 @@ impl App {
                             egui::WidgetInfo::labeled(
                                 egui::WidgetType::Other,
                                 true,
-                                "Barre de titre",
+                                locale.text("Barre de titre"),
                             )
                         });
                         self.title_drag(&ctx, response);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         for (icon, label) in [
-                            (Icon::Close, "Fermer la fenêtre"),
-                            (Icon::Maximize, "Agrandir la fenêtre"),
-                            (Icon::Minimize, "Réduire la fenêtre"),
+                            (Icon::Close, locale.text("Fermer la fenêtre")),
+                            (Icon::Maximize, locale.text("Agrandir la fenêtre")),
+                            (Icon::Minimize, locale.text("Réduire la fenêtre")),
                         ] {
                             if icons::small(ui, icon, "").on_hover_text(label).clicked() {
                                 ctx.send_viewport_cmd(match icon {

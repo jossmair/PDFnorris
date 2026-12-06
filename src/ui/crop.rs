@@ -42,6 +42,7 @@ impl App {
         ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("direct-text")));
     }
     fn apply_image_crop(&mut self) {
+        let locale = self.locale;
         if !self.permit() {
             return;
         }
@@ -55,7 +56,11 @@ impl App {
         };
         let Some(e) = &mut self.editor else { return };
         if !Arc::ptr_eq(&e.bytes, &crop.bytes) {
-            self.message = Some("L’image a changé. Sélectionnez-la de nouveau.".into());
+            self.message = Some(
+                locale
+                    .text("L’image a changé. Sélectionnez-la de nouveau.")
+                    .into(),
+            );
             return;
         }
         let result = e.crop_image(crop.selection.page, source, crop.margins());
@@ -65,14 +70,23 @@ impl App {
         }
     }
     pub(super) fn image_crop_controls(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Rogner l’image");
+        let locale = self.locale;
+        ui.heading(locale.text("Rogner l’image"));
         ui.add_space(12.);
         if let Some(crop) = &mut self.image_crop {
             let mut margins = crop.margins();
             let mut changed = false;
-            for (i, label) in ["Gauche", "Haut", "Droite", "Bas"].iter().enumerate() {
+            for (i, (label, accessible_label)) in [
+                ("Gauche", "Rognage Gauche"),
+                ("Haut", "Rognage Haut"),
+                ("Droite", "Rognage Droite"),
+                ("Bas", "Rognage Bas"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 ui.horizontal(|ui| {
-                    ui.label(*label);
+                    ui.label(locale.text(label));
                     let r = ui.add(
                         egui::DragValue::new(&mut margins[i])
                             .range(0.0..=99.0)
@@ -84,7 +98,7 @@ impl App {
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::DragValue,
                             true,
-                            format!("Rognage {label}"),
+                            locale.text(accessible_label),
                         )
                     });
                 });
@@ -101,10 +115,10 @@ impl App {
             }
         }
         ui.add_space(12.);
-        if ui.button("Appliquer le rognage").clicked() {
+        if ui.button(locale.text("Appliquer le rognage")).clicked() {
             self.apply_image_crop();
         }
-        if ui.button("Annuler le rognage").clicked() {
+        if ui.button(locale.text("Annuler le rognage")).clicked() {
             self.image_crop = None;
         }
     }

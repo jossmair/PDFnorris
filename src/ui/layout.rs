@@ -1,6 +1,7 @@
 use super::*;
 impl App {
     fn tools(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
         let ctx = root.ctx().clone();
         let enabled = self.editor.is_some();
         egui::Panel::left("tools")
@@ -20,13 +21,13 @@ impl App {
                         .clicked()
                 };
                 rail_row(ui, cell, |ui| {
-                    if action(ui, Icon::Open, "Ouvrir · Ctrl+O", false, true) {
+                    if action(ui, Icon::Open, locale.text("Ouvrir · Ctrl+O"), false, true) {
                         self.pick_open();
                     }
                     if action(
                         ui,
                         Icon::Save,
-                        "Enregistrer · Ctrl+S",
+                        locale.text("Enregistrer · Ctrl+S"),
                         false,
                         enabled && self.work.saving.is_none(),
                     ) {
@@ -38,7 +39,7 @@ impl App {
                         && action(
                             ui,
                             Icon::Print,
-                            "Imprimer · Ctrl+P",
+                            locale.text("Imprimer · Ctrl+P"),
                             self.printing.open,
                             enabled,
                         )
@@ -51,7 +52,7 @@ impl App {
                     if action(
                         ui,
                         Icon::Export,
-                        "Enregistrer sous · Ctrl+Maj+S",
+                        locale.text("Enregistrer sous · Ctrl+Maj+S"),
                         false,
                         enabled,
                     ) {
@@ -61,19 +62,27 @@ impl App {
                 ui.separator();
                 let tools: &[(Tool, Icon, &str)] = match self.workspace {
                     Workspace::Read => &[
-                        (Tool::Select, Icon::Select, "Sélectionner"),
-                        (Tool::Hand, Icon::Hand, "Main · déplacer la vue"),
-                        (Tool::Highlight, Icon::Highlight, "Surligner"),
-                        (Tool::Comment, Icon::Comment, "Commentaire"),
+                        (Tool::Select, Icon::Select, locale.text("Sélectionner")),
+                        (
+                            Tool::Hand,
+                            Icon::Hand,
+                            locale.text("Main · déplacer la vue"),
+                        ),
+                        (Tool::Highlight, Icon::Highlight, locale.text("Surligner")),
+                        (Tool::Comment, Icon::Comment, locale.text("Commentaire")),
                     ],
                     Workspace::Edit => &[
-                        (Tool::Select, Icon::Select, "Sélectionner"),
-                        (Tool::Hand, Icon::Hand, "Main · déplacer la vue"),
-                        (Tool::Edit, Icon::Edit, "Modifier le texte"),
-                        (Tool::Move, Icon::Move, "Déplacer"),
-                        (Tool::Text, Icon::Text, "Insérer du texte"),
-                        (Tool::Image, Icon::Image, "Insérer une image"),
-                        (Tool::Draw, Icon::Drawing, "Dessin"),
+                        (Tool::Select, Icon::Select, locale.text("Sélectionner")),
+                        (
+                            Tool::Hand,
+                            Icon::Hand,
+                            locale.text("Main · déplacer la vue"),
+                        ),
+                        (Tool::Edit, Icon::Edit, locale.text("Modifier le texte")),
+                        (Tool::Move, Icon::Move, locale.text("Déplacer")),
+                        (Tool::Text, Icon::Text, locale.text("Insérer du texte")),
+                        (Tool::Image, Icon::Image, locale.text("Insérer une image")),
+                        (Tool::Draw, Icon::Drawing, locale.text("Dessin")),
                     ],
                     Workspace::Pages => &[],
                 };
@@ -89,7 +98,7 @@ impl App {
                             && action(
                                 ui,
                                 Icon::BlankPage,
-                                "Ajouter une page blanche",
+                                locale.text("Ajouter une page blanche"),
                                 false,
                                 enabled,
                             )
@@ -104,10 +113,16 @@ impl App {
                 let undo = self.editor.as_ref().is_some_and(Editor::can_undo);
                 let redo = self.editor.as_ref().is_some_and(Editor::can_redo);
                 rail_row(ui, cell, |ui| {
-                    if action(ui, Icon::Undo, "Annuler · Ctrl+Z", false, undo) {
+                    if action(ui, Icon::Undo, locale.text("Annuler · Ctrl+Z"), false, undo) {
                         self.undo_redo(false);
                     }
-                    if action(ui, Icon::Redo, "Rétablir · Ctrl+Y", false, redo) {
+                    if action(
+                        ui,
+                        Icon::Redo,
+                        locale.text("Rétablir · Ctrl+Y"),
+                        false,
+                        redo,
+                    ) {
                         self.undo_redo(true);
                     }
                 });
@@ -121,7 +136,7 @@ impl App {
                     if action(
                         ui,
                         Icon::Search,
-                        "Rechercher · Ctrl+F",
+                        locale.text("Rechercher · Ctrl+F"),
                         self.search,
                         enabled,
                     ) {
@@ -134,12 +149,12 @@ impl App {
                     let export = icons::button(
                         ui,
                         Icon::OfficeExport,
-                        "Exporter en DOCX ou ODT",
+                        locale.text("Exporter en DOCX ou ODT"),
                         false,
                         enabled && self.word_export.is_none(),
                         cell,
                     )
-                    .on_hover_text("Exporter en DOCX ou ODT");
+                    .on_hover_text(locale.text("Exporter en DOCX ou ODT"));
                     egui::Popup::menu(&export).show(|ui| {
                         for format in [pdfnorris::docx::Format::Docx, pdfnorris::docx::Format::Odt]
                         {
@@ -200,9 +215,9 @@ impl App {
                                 )
                             })
                             .inner
-                            .on_hover_text("Aller à la page");
+                            .on_hover_text(locale.text("Aller à la page"));
                         ui.ctx().accesskit_node_builder(page_input.id, |node| {
-                            node.set_label("Numéro de page");
+                            node.set_label(locale.text("Numéro de page"));
                         });
                         if page_input.changed() {
                             self.jump = Some(number.saturating_sub(1));
@@ -214,7 +229,7 @@ impl App {
                     if action(
                         ui,
                         Icon::Previous,
-                        "Page précédente",
+                        locale.text("Page précédente"),
                         false,
                         enabled && self.page > 0,
                     ) {
@@ -223,7 +238,7 @@ impl App {
                     if action(
                         ui,
                         Icon::Next,
-                        "Page suivante",
+                        locale.text("Page suivante"),
                         false,
                         enabled && self.page + 1 < count,
                     ) {
@@ -239,10 +254,22 @@ impl App {
                     );
                 });
                 rail_row(ui, cell, |ui| {
-                    if action(ui, Icon::Minus, "Réduire le zoom", false, enabled) {
+                    if action(
+                        ui,
+                        Icon::Minus,
+                        locale.text("Réduire le zoom"),
+                        false,
+                        enabled,
+                    ) {
                         self.zoom_document(self.zoom / 1.2);
                     }
-                    if action(ui, Icon::Plus, "Augmenter le zoom", false, enabled) {
+                    if action(
+                        ui,
+                        Icon::Plus,
+                        locale.text("Augmenter le zoom"),
+                        false,
+                        enabled,
+                    ) {
                         self.zoom_document(self.zoom * 1.2);
                     }
                 });
@@ -250,7 +277,7 @@ impl App {
                     if action(
                         ui,
                         Icon::Width,
-                        "Adapter à la largeur",
+                        locale.text("Adapter à la largeur"),
                         self.fit == Fit::Width,
                         enabled,
                     ) {
@@ -259,7 +286,7 @@ impl App {
                     if action(
                         ui,
                         Icon::Page,
-                        "Page entière",
+                        locale.text("Page entière"),
                         self.fit == Fit::Page,
                         enabled,
                     ) {
@@ -271,7 +298,7 @@ impl App {
                         if action(
                             ui,
                             Icon::Fullscreen,
-                            "Lecture plein écran · F11",
+                            locale.text("Lecture plein écran · F11"),
                             false,
                             enabled,
                         ) {
@@ -435,6 +462,7 @@ impl App {
             });
     }
     fn right_panel(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
         self.right_rect = Rect::NOTHING;
         if self
             .drawing
@@ -477,12 +505,12 @@ impl App {
                     if icons::button(
                         ui,
                         Icon::PanelExpand,
-                        "Déplier les réglages",
+                        locale.text("Déplier les réglages"),
                         false,
                         true,
                         32.,
                     )
-                    .on_hover_text("Déplier les réglages")
+                    .on_hover_text(locale.text("Déplier les réglages"))
                     .clicked()
                     {
                         self.properties_collapsed = false;
@@ -508,12 +536,12 @@ impl App {
                         if icons::button(
                             ui,
                             Icon::PanelCollapse,
-                            "Replier les réglages",
+                            locale.text("Replier les réglages"),
                             false,
                             true,
                             32.,
                         )
-                        .on_hover_text("Replier les réglages")
+                        .on_hover_text(locale.text("Replier les réglages"))
                         .clicked()
                         {
                             self.properties_collapsed = true;
@@ -523,13 +551,13 @@ impl App {
                             return;
                         }
                         if self.search {
-                            ui.heading("Rechercher");
+                            ui.heading(locale.text("Rechercher"));
                             ui.add_space(10.);
                             if ui
                                 .add(
                                     egui::TextEdit::singleline(&mut self.query)
                                         .id(egui::Id::new("find"))
-                                        .hint_text("Mot ou phrase")
+                                        .hint_text(locale.text("Mot ou phrase"))
                                         .desired_width(f32::INFINITY),
                                 )
                                 .changed()
@@ -539,18 +567,18 @@ impl App {
                             if self.work.searching.is_some() || self.work.search_due.is_some() {
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label("Recherche…");
+                                    ui.label(locale.text("Recherche…"));
                                 });
                             } else {
-                                ui.label(format!("{} résultat(s)", self.hits.len()));
+                                ui.label(locale.search_count(self.hits.len()));
                             }
-                            if icons::small(ui, Icon::Next, "Suivant").clicked()
+                            if icons::small(ui, Icon::Next, locale.text("Suivant")).clicked()
                                 && !self.hits.is_empty()
                             {
                                 self.hit = (self.hit + 1) % self.hits.len();
                                 self.jump = self.hits.get(self.hit).map(|h| h.0);
                             }
-                            if icons::small(ui, Icon::Close, "Fermer").clicked() {
+                            if icons::small(ui, Icon::Close, locale.text("Fermer")).clicked() {
                                 self.close_search();
                             }
                             return;
@@ -579,11 +607,11 @@ impl App {
                         };
                         if s.is_image || matches!(s.target, Target::Highlight(_)) {
                             let title = if s.is_image {
-                                "Image"
+                                locale.text("Image")
                             } else if matches!(s.target, Target::Highlight(_)) {
-                                "Surlignage"
+                                locale.text("Surlignage")
                             } else {
-                                "Texte"
+                                locale.text("Texte")
                             };
                             ui.horizontal(|ui| {
                                 ui.strong(title);
@@ -591,7 +619,7 @@ impl App {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if icons::small(ui, Icon::Close, "")
-                                            .on_hover_text("Fermer les réglages")
+                                            .on_hover_text(locale.text("Fermer les réglages"))
                                             .clicked()
                                             && self.finish_text()
                                         {
@@ -603,19 +631,22 @@ impl App {
                             ui.add_space(12.);
                         }
                         if s.is_image {
-                            ui.checkbox(&mut self.lock_aspect, "Conserver les proportions");
+                            ui.checkbox(
+                                &mut self.lock_aspect,
+                                locale.text("Conserver les proportions"),
+                            );
                             if let Some(p) =
                                 self.editor.as_ref().and_then(|e| e.info.pages.get(s.page))
                             {
                                 let rect = s.view_rect(p);
                                 let mut width = rect.width();
                                 let mut height = rect.height();
-                                ui.label("Dimensions");
+                                ui.label(locale.text("Dimensions"));
                                 let wc = ui
                                     .add(
                                         egui::DragValue::new(&mut width)
                                             .range(8.0..=10000.)
-                                            .prefix("L : ")
+                                            .prefix(locale.text("L : "))
                                             .suffix(" pt"),
                                     )
                                     .changed();
@@ -623,7 +654,7 @@ impl App {
                                     .add(
                                         egui::DragValue::new(&mut height)
                                             .range(8.0..=10000.)
-                                            .prefix("H : ")
+                                            .prefix(locale.text("H : "))
                                             .suffix(" pt"),
                                     )
                                     .changed();
@@ -643,22 +674,30 @@ impl App {
                             }
                             ui.add_space(12.);
                             if self.workspace == Workspace::Edit && self.tool == Tool::Edit {
-                                if icons::small(ui, Icon::Edit, "Modifier le texte de l’image")
-                                    .clicked()
+                                if icons::small(
+                                    ui,
+                                    Icon::Edit,
+                                    locale.text("Modifier le texte de l’image"),
+                                )
+                                .clicked()
                                 {
                                     self.start_recognition(ui.ctx(), s.clone());
                                 }
-                                if icons::small(ui, Icon::Text, "Textes des images de la page")
-                                    .clicked()
+                                if icons::small(
+                                    ui,
+                                    Icon::Text,
+                                    locale.text("Textes des images de la page"),
+                                )
+                                .clicked()
                                 {
                                     self.start_page_recognition(ui.ctx(), s.page);
                                 }
                                 ui.add_space(6.);
                             }
-                            if icons::small(ui, Icon::Replace, "Remplacer").clicked() {
+                            if icons::small(ui, Icon::Replace, locale.text("Remplacer")).clicked() {
                                 self.replace_image();
                             }
-                            if icons::small(ui, Icon::Delete, "Supprimer").clicked() {
+                            if icons::small(ui, Icon::Delete, locale.text("Supprimer")).clicked() {
                                 self.delete();
                             }
                         } else if let Target::Highlight(index) = s.target {
@@ -673,7 +712,7 @@ impl App {
                                     }
                                 }
                             }
-                            if icons::small(ui, Icon::Delete, "Supprimer").clicked() {
+                            if icons::small(ui, Icon::Delete, locale.text("Supprimer")).clicked() {
                                 self.delete();
                             }
                         } else {
@@ -762,6 +801,8 @@ impl App {
 }
 impl App {
     pub(super) fn frame_ui(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
+        locale.set_context(root.ctx());
         self.refresh_image_clipboard(root.ctx());
         let ctx = root.ctx().clone();
         self.poll_work(&ctx);
@@ -946,13 +987,13 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.strong("PDFnorris");
                                 if icons::small(ui, Icon::Close, "")
-                                    .on_hover_text("Fermer le message")
+                                    .on_hover_text(locale.text("Fermer le message"))
                                     .clicked()
                                 {
                                     self.message = None;
                                 }
                             });
-                            ui.label(message);
+                            ui.label(locale.diagnostic(&message));
                         });
                 });
         }
@@ -964,7 +1005,12 @@ impl App {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(if name.is_empty() {
-            pdfnorris::WINDOW_TITLE.into()
+            format!(
+                "{} {} — {}",
+                pdfnorris::APP_NAME,
+                pdfnorris::DISPLAY_VERSION,
+                locale.text(pdfnorris::SLOGAN),
+            )
         } else {
             format!("{} — {name}", pdfnorris::APP_NAME)
         }));

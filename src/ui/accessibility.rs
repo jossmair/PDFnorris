@@ -30,22 +30,23 @@ impl InterfaceSize {
             Self::ExtraLarge => 1.5,
         }
     }
-    fn label(self) -> &'static str {
+    fn label(self, locale: i18n::Locale) -> &'static str {
         match self {
-            Self::Normal => "Normale",
-            Self::Large => "Grande",
-            Self::ExtraLarge => "Très grande",
+            Self::Normal => locale.text("Normale"),
+            Self::Large => locale.text("Grande"),
+            Self::ExtraLarge => locale.text("Très grande"),
         }
     }
 }
 impl App {
     pub(super) fn interface_size_controls(&mut self, ui: &mut egui::Ui) {
+        let locale = self.locale;
         ui.separator();
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
             icons::draw(ui.painter(), Icon::Text, rect, icons::ACCENT);
             ui.label(
-                egui::RichText::new("Confort de lecture")
+                egui::RichText::new(locale.text("Confort de lecture"))
                     .strong()
                     .color(icons::INK),
             );
@@ -59,20 +60,21 @@ impl App {
                 InterfaceSize::ExtraLarge,
             ] {
                 let selected = size == value;
-                let button =
-                    egui::Button::new(egui::RichText::new(value.label()).color(if selected {
+                let button = egui::Button::new(
+                    egui::RichText::new(value.label(locale)).color(if selected {
                         Color32::WHITE
                     } else {
                         icons::INK
-                    }))
-                    .selected(selected)
-                    .fill(if selected {
-                        icons::ACCENT
-                    } else {
-                        Color32::from_rgb(235, 239, 245)
-                    })
-                    .corner_radius(8.)
-                    .min_size(Vec2::new(84., 30.));
+                    }),
+                )
+                .selected(selected)
+                .fill(if selected {
+                    icons::ACCENT
+                } else {
+                    Color32::from_rgb(235, 239, 245)
+                })
+                .corner_radius(8.)
+                .min_size(Vec2::new(84., 30.));
                 let response = ui.add(button);
                 if response.has_focus() {
                     response.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());

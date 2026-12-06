@@ -11,8 +11,25 @@ pub(super) struct Job {
     ready: Option<Result<PreparedPageImport>>,
     cancelled: Arc<AtomicBool>,
 }
+fn page_import_error(locale: i18n::Locale, error: String) -> String {
+    match error.as_str() {
+        "Ajout annulé." => locale.text("Ajout annulé."),
+        "Sources trop volumineuses." => locale.text("Sources trop volumineuses."),
+        "L’ensemble des PDF dépasse 256 Mio ; ajoutez-les en plusieurs opérations." => locale.text("L’ensemble des PDF dépasse 256 Mio ; ajoutez-les en plusieurs opérations."),
+        "L’ensemble des PDF à ajouter dépasse 256 Mio. Ajoutez-les en plusieurs opérations." => locale.text("L’ensemble des PDF à ajouter dépasse 256 Mio. Ajoutez-les en plusieurs opérations."),
+        "Aucun PDF à ajouter." => locale.text("Aucun PDF à ajouter."),
+        "Confirmez d’abord la modification de ce PDF signé." => locale.text("Confirmez d’abord la modification de ce PDF signé."),
+        "Les permissions de ce PDF interdisent sa modification." => locale.text("Les permissions de ce PDF interdisent sa modification."),
+        "Le document a changé pendant l’ajout. Les modifications actuelles sont conservées ; relancez l’ajout." => locale.text("Le document a changé pendant l’ajout. Les modifications actuelles sont conservées ; relancez l’ajout."),
+        "Historique saturé." => locale.text("Historique saturé."),
+        _ => return error,
+    }
+    .to_owned()
+}
+
 impl App {
     pub(super) fn start_page_import(&mut self, paths: &[PathBuf]) {
+        let locale = self.locale;
         if self.work.importing.is_some()
             || paths.is_empty()
             || self.workspace != Workspace::Pages
@@ -25,7 +42,7 @@ impl App {
         let request = match editor.page_import_request() {
             Ok(request) => request,
             Err(error) => {
-                self.message = Some(error);
+                self.message = Some(page_import_error(locale, error));
                 return;
             }
         };
@@ -91,6 +108,7 @@ impl App {
         }
     }
     pub(super) fn poll_page_import(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         let Some(mut job) = self.work.importing.take() else {
             return;
         };
@@ -98,9 +116,9 @@ impl App {
             match job.receiver.try_recv() {
                 Ok(result) => job.ready = Some(result),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    job.ready = Some(Err(
-                        "L’ajout de pages a été interrompu. Le document est conservé.".into(),
-                    ))
+                    job.ready = Some(Err(locale
+                        .text("L’ajout de pages a été interrompu. Le document est conservé.")
+                        .into()))
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -130,7 +148,7 @@ impl App {
                 let result = result.and_then(|prepared| {
                     self.editor
                         .as_mut()
-                        .ok_or_else(|| "Le document a été fermé.".to_owned())?
+                        .ok_or_else(|| locale.text("Le document a été fermé.").to_owned())?
                         .apply_page_import(prepared)
                 });
                 match result {
@@ -142,7 +160,7 @@ impl App {
                         self.jump = Some(self.page);
                         self.message = None;
                     }
-                    Err(error) => self.message = Some(error),
+                    Err(error) => self.message = Some(page_import_error(locale, error)),
                 }
                 ctx.request_repaint();
                 return;

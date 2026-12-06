@@ -153,6 +153,7 @@ impl App {
         available
     }
     fn block_menu_contents(&mut self, ui: &mut egui::Ui, s: &Selection) {
+        let locale = self.locale;
         let can_copy = matches!(
             s.target,
             Target::Block(_) | Target::Added(_) | Target::Image(_)
@@ -160,7 +161,7 @@ impl App {
         if ui
             .add_enabled(
                 can_copy,
-                egui::Button::new("Copier").shortcut_text("Ctrl+C"),
+                egui::Button::new(locale.text("Copier")).shortcut_text("Ctrl+C"),
             )
             .clicked()
         {
@@ -170,7 +171,7 @@ impl App {
         if ui
             .add_enabled(
                 can_copy,
-                egui::Button::new("Couper").shortcut_text("Ctrl+X"),
+                egui::Button::new(locale.text("Couper")).shortcut_text("Ctrl+X"),
             )
             .clicked()
         {
@@ -180,21 +181,21 @@ impl App {
         if ui
             .add_enabled(
                 self.copied_block.is_some() || self.copied_image.is_some(),
-                egui::Button::new("Coller").shortcut_text("Ctrl+V"),
+                egui::Button::new(locale.text("Coller")).shortcut_text("Ctrl+V"),
             )
             .clicked()
         {
             self.paste_copied_block();
             ui.close();
         }
-        if s.is_image && ui.button("Rogner").clicked() {
+        if s.is_image && ui.button(locale.text("Rogner")).clicked() {
             self.begin_image_crop(ui.ctx(), s.clone());
             ui.close();
         }
         if let Target::Image(index) = s.target
             && self.workspace == Workspace::Edit
             && self.form_dissociation_available(ui.ctx(), s.page, index)
-            && ui.button("Dissocier le schéma").clicked()
+            && ui.button(locale.text("Dissocier le schéma")).clicked()
         {
             if self.finish_text() && self.permit() {
                 let result = self.editor.as_mut().unwrap().dissociate_form(s.page, index);
@@ -213,7 +214,7 @@ impl App {
         }
         ui.separator();
         if ui
-            .add(egui::Button::new("Supprimer").shortcut_text("Suppr"))
+            .add(egui::Button::new(locale.text("Supprimer")).shortcut_text(locale.text("Suppr")))
             .clicked()
         {
             self.delete();

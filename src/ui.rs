@@ -13,6 +13,7 @@ mod drawing_style;
 mod export;
 mod fullscreen;
 mod help;
+pub(crate) mod i18n;
 mod inline;
 mod layout;
 mod marquee;
@@ -208,6 +209,8 @@ struct Drag {
     text_preview: Option<inline::Inline>,
 }
 pub struct App {
+    locale: i18n::Locale,
+    language_preferences: Option<PathBuf>,
     interface_size: accessibility::InterfaceSize,
     interface_preferences: Option<PathBuf>,
     work: background::Work,
@@ -272,6 +275,15 @@ impl App {
         let mut app = Self::from_context(&cc.egui_ctx, path);
         app.interface_preferences = std::env::var_os("LOCALAPPDATA")
             .map(|root| PathBuf::from(root).join("Ergonatus/PDFnorris/interface.json"));
+        app.language_preferences = app
+            .interface_preferences
+            .as_ref()
+            .map(|p| p.with_file_name("language.json"));
+        app.locale = app
+            .language_preferences
+            .as_deref()
+            .and_then(i18n::load)
+            .unwrap_or_default();
         if let Some(size) = app
             .interface_preferences
             .as_ref()
@@ -285,6 +297,8 @@ impl App {
     fn from_context(ctx: &egui::Context, path: Option<PathBuf>) -> Self {
         Self::configure(ctx);
         let mut app = Self {
+            locale: Default::default(),
+            language_preferences: None,
             interface_size: Default::default(),
             interface_preferences: None,
             work: Default::default(),
@@ -436,11 +450,12 @@ impl App {
         }
     }
     fn permit(&mut self) -> bool {
+        let locale = self.locale;
         let Some(e) = &mut self.editor else {
             return false;
         };
         if e.signed && !e.signature_accepted {
-            e.signature_accepted=rfd::MessageDialog::new().set_title("Signature numérique").set_description("Modifier ce PDF peut invalider sa signature numérique. Continuer ? Conservez l’original avec Enregistrer sous.").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes;
+            e.signature_accepted=rfd::MessageDialog::new().set_title(locale.text("Signature numérique")).set_description(locale.text("Modifier ce PDF peut invalider sa signature numérique. Continuer ? Conservez l’original avec Enregistrer sous.")).set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes;
             return e.signature_accepted;
         }
         true
@@ -512,8 +527,10 @@ impl App {
         self.work.paths.push_back(path);
     }
     fn pick_open(&mut self) {
+        let locale = self.locale;
         if let Some(paths) = rfd::FileDialog::new()
-            .add_filter("Documents PDF", &["pdf"])
+            .set_title(self.locale.text("Ouvrir un document PDF"))
+            .add_filter(locale.text("Documents PDF"), &["pdf"])
             .pick_files()
         {
             for path in paths {
@@ -522,6 +539,7 @@ impl App {
         }
     }
     fn save(&mut self, save_as: bool) -> bool {
+        let locale = self.locale;
         if !self.finish_text() {
             return false;
         }
@@ -530,14 +548,15 @@ impl App {
         };
         let path = if save_as || e.path.is_none() {
             rfd::FileDialog::new()
-                .add_filter("Document PDF", &["pdf"])
+                .set_title(locale.text("Enregistrer sous"))
+                .add_filter(locale.text("Document PDF"), &["pdf"])
                 .set_file_name(
                     e.path
                         .as_ref()
                         .and_then(|p| p.file_name())
                         .map(|n| n.to_string_lossy().into_owned())
                         .or_else(|| e.recovered_name.clone())
-                        .unwrap_or_else(|| "document-modifie.pdf".into()),
+                        .unwrap_or_else(|| locale.text("document-modifie.pdf").into()),
                 )
                 .save_file()
         } else {

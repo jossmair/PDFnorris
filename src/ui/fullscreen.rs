@@ -47,6 +47,7 @@ impl App {
     }
 
     pub(super) fn fullscreen_controls(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         let screen = ctx.content_rect();
         let pointer = ctx.pointer_hover_pos();
         if ctx.input(|i| i.key_pressed(Key::Tab)) {
@@ -173,12 +174,12 @@ impl App {
                         if icons::button(
                             ui,
                             Icon::Close,
-                            "Quitter le plein écran · Échap",
+                            locale.text("Quitter le plein écran · Échap"),
                             false,
                             true,
                             32.,
                         )
-                        .on_hover_text("Quitter le plein écran · Échap")
+                        .on_hover_text(locale.text("Quitter le plein écran · Échap"))
                         .clicked()
                         {
                             self.set_fullscreen(ctx, false);

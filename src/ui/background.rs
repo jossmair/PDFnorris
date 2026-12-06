@@ -384,6 +384,7 @@ impl App {
         }
     }
     pub(super) fn discard_dialog(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         if !self.work.discard_dialog {
             return;
         }
@@ -408,20 +409,21 @@ impl App {
                         .0;
                     icons::draw(ui.painter(), Icon::Brand, r, Color32::WHITE);
                     ui.label(
-                        egui::RichText::new("Enregistrer les modifications ?")
+                        egui::RichText::new(locale.text("Enregistrer les modifications ?"))
                             .size(19.)
                             .strong(),
                     );
                 });
                 ui.add_space(10.);
                 ui.label(egui::RichText::new(name).strong());
-                ui.label("Vos modifications ne sont pas encore enregistrées.");
+                ui.label(locale.text("Vos modifications ne sont pas encore enregistrées."));
                 ui.add_space(18.);
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new("Enregistrer").color(Color32::WHITE),
+                                egui::RichText::new(locale.text("Enregistrer"))
+                                    .color(Color32::WHITE),
                             )
                             .fill(Color32::from_rgb(190, 76, 5))
                             .min_size(Vec2::new(110., 34.)),
@@ -431,13 +433,16 @@ impl App {
                         choice = Some(rfd::MessageDialogResult::Yes);
                     }
                     if ui
-                        .add(egui::Button::new("Ne pas enregistrer").min_size(Vec2::new(140., 34.)))
+                        .add(
+                            egui::Button::new(locale.text("Ne pas enregistrer"))
+                                .min_size(Vec2::new(140., 34.)),
+                        )
                         .clicked()
                     {
                         choice = Some(rfd::MessageDialogResult::No);
                     }
                     if ui
-                        .add(egui::Button::new("Annuler").min_size(Vec2::new(85., 34.)))
+                        .add(egui::Button::new(locale.cancel()).min_size(Vec2::new(85., 34.)))
                         .clicked()
                     {
                         choice = Some(rfd::MessageDialogResult::Cancel);
@@ -465,6 +470,7 @@ impl App {
         }
     }
     pub(super) fn recovery_dialog(&mut self, ctx: &egui::Context) {
+        let locale = self.locale;
         self.help_dialog(ctx);
         if self.work.show_recovery
             && !self.work.journal.entries.is_empty()
@@ -492,7 +498,7 @@ impl App {
                                 ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::hover());
                             icons::draw(ui.painter(), Icon::Page, rect, icons::ACCENT);
                             ui.label(
-                                egui::RichText::new("Reprendre un document")
+                                egui::RichText::new(locale.text("Reprendre un document"))
                                     .size(20.)
                                     .strong()
                                     .color(Color32::WHITE),
@@ -500,7 +506,7 @@ impl App {
                         });
                     });
                 ui.add_space(10.);
-                ui.label("Vos copies de travail sont conservées sur cet ordinateur.");
+                ui.label(locale.text("Vos copies de travail sont conservées sur cet ordinateur."));
                 ui.add_space(8.);
                 egui::ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 230.).max(40.))
@@ -509,7 +515,7 @@ impl App {
                             let display = std::path::Path::new(name)
                                 .file_name()
                                 .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| "Document PDF".into());
+                                .unwrap_or_else(|| locale.text("Document PDF").into());
                             egui::Frame::new()
                                 .fill(Color32::WHITE)
                                 .corner_radius(9.)
@@ -528,19 +534,22 @@ impl App {
                                         let response = ui
                                             .add(
                                                 egui::Button::new(
-                                                    egui::RichText::new("Reprendre")
+                                                    egui::RichText::new(locale.text("Reprendre"))
                                                         .color(Color32::WHITE),
                                                 )
                                                 .fill(icons::ACCENT)
                                                 .corner_radius(7.)
                                                 .min_size(Vec2::new(90., 32.)),
                                             )
-                                            .on_hover_text(format!("Reprendre {name}"));
+                                            .on_hover_text(format!(
+                                                "{} {name}",
+                                                locale.text("Reprendre")
+                                            ));
                                         response.widget_info(|| {
                                             egui::WidgetInfo::labeled(
                                                 egui::WidgetType::Button,
                                                 ui.is_enabled(),
-                                                format!("Reprendre {name}"),
+                                                format!("{} {name}", locale.text("Reprendre")),
                                             )
                                         });
                                         if response.has_focus() {
@@ -560,7 +569,7 @@ impl App {
                 ui.add_space(8.);
                 if ui
                     .add(
-                        egui::Button::new("Fermer")
+                        egui::Button::new(locale.text("Fermer"))
                             .corner_radius(7.)
                             .min_size(Vec2::new(80., 30.)),
                     )
@@ -581,7 +590,7 @@ impl App {
                 let name = std::path::Path::new(&entry.metadata.name)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Document récupéré.pdf".into());
+                    .unwrap_or_else(|| locale.text("Document récupéré.pdf").into());
                 let (tx, rx) = mpsc::channel();
                 self.work.opening = Some(rx);
                 std::thread::spawn(move || {
@@ -598,10 +607,10 @@ impl App {
         if let Some(draft) = &mut self.work.recovered_draft {
             let mut close = false;
             egui::Modal::new(egui::Id::new("recovered-draft")).show(ctx,|ui|{
-                ui.heading("Brouillon de saisie récupéré");ui.label("Ce texte n’avait pas encore été validé. Copiez-le pour le replacer dans le PDF.");
+                ui.heading(locale.text("Brouillon de saisie récupéré"));ui.label(locale.text("Ce texte n’avait pas encore été validé. Copiez-le pour le replacer dans le PDF."));
                 ui.add(egui::TextEdit::multiline(draft).desired_width(420.).desired_rows(8));
-                if ui.button("Copier le brouillon").clicked(){ctx.copy_text(draft.clone());}
-                close=ui.button("J’ai récupéré ce texte").clicked();
+                if ui.button(locale.text("Copier le brouillon")).clicked(){ctx.copy_text(draft.clone());}
+                close=ui.button(locale.text("J’ai récupéré ce texte")).clicked();
             });
             if close {
                 self.work.recovered_draft = None;
@@ -609,14 +618,15 @@ impl App {
         }
     }
     pub(super) fn work_status(&mut self, root: &mut egui::Ui) {
+        let locale = self.locale;
         let status = if self.work.exit_after_jobs {
-            Some("Fermeture après la fin des opérations…")
+            Some(locale.text("Fermeture après la fin des opérations…"))
         } else if self.work.importing.is_some() {
-            Some("Ajout de pages en cours ou prêt dans le PDF de destination…")
+            Some(locale.text("Ajout de pages en cours ou prêt dans le PDF de destination…"))
         } else if self.work.opening.is_some() || !self.work.paths.is_empty() {
-            Some("Ouverture du PDF…")
+            Some(locale.text("Ouverture du PDF…"))
         } else if self.work.saving.is_some() {
-            Some("Enregistrement…")
+            Some(locale.text("Enregistrement…"))
         } else {
             None
         };
@@ -627,15 +637,21 @@ impl App {
                     ui.spinner();
                     ui.label(status);
                     if let Some(index) = self.page_import_target()
-                        && ui.button("Afficher le PDF de destination").clicked()
+                        && ui
+                            .button(locale.text("Afficher le PDF de destination"))
+                            .clicked()
                     {
                         self.activate_document(index);
                     }
-                    if self.work.importing.is_some() && ui.button("Annuler l’ajout").clicked() {
+                    if self.work.importing.is_some()
+                        && ui.button(locale.text("Annuler l’ajout")).clicked()
+                    {
                         self.cancel_page_import();
                     }
 
-                    if self.work.exit_after_jobs && ui.button("Annuler la fermeture").clicked() {
+                    if self.work.exit_after_jobs
+                        && ui.button(locale.text("Annuler la fermeture")).clicked()
+                    {
                         self.work.exit_after_jobs = false;
                     }
                 });

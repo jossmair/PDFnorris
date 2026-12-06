@@ -6262,3 +6262,71 @@ fn background_page_import_keeps_tab_identity_and_cancels_a_ready_result() {
     }
     assert_eq!(std::fs::read(source).unwrap(), original_source);
 }
+
+#[test]
+fn language_picker_changes_the_main_accessible_controls_without_reopening_the_pdf() {
+    let (ctx, mut app) = setup();
+    ctx.enable_accesskit();
+    let original = app.editor.as_ref().unwrap().bytes.clone();
+    app.work.help_open = true;
+    for _ in 0..3 {
+        input_frame(&ctx, &mut app, vec![]);
+    }
+    p0_tab_to(&ctx, &mut app, "Español");
+    p0_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert_eq!(app.locale, i18n::Locale::Spanish);
+    p0_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let out = input_frame(&ctx, &mut app, vec![]);
+    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    assert!(nodes.iter().any(|(_, n)| n.label() == Some("Lectura")));
+    assert_eq!(app.editor.as_ref().unwrap().bytes, original);
+}
+
+#[test]
+fn localized_welcome_controls_fit_the_minimum_window() {
+    for (locale, title, action) in [
+        (
+            i18n::Locale::English,
+            "Open a PDF document",
+            "Choose a file…",
+        ),
+        (
+            i18n::Locale::Spanish,
+            "Abrir un documento PDF",
+            "Elegir un archivo…",
+        ),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = App::from_context(&ctx, None);
+        app.locale = locale;
+        let mut output = None;
+        for _ in 0..3 {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(760., 540.))),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            frame.textures_delta.clear();
+            output = Some(frame);
+        }
+        let output = output.unwrap();
+        let nodes = &output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes;
+        for label in [title, action, "Français", "English", "Español"] {
+            let rect = nodes
+                .iter()
+                .find(|(_, node)| node.label().or(node.value()) == Some(label))
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("Missing accessible welcome control: {label}"));
+            assert!(rect.x0 >= 0. && rect.x1 <= 760.);
+            assert!(rect.y0 >= 0. && rect.y1 <= 540.);
+        }
+    }
+}
