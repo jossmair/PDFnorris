@@ -1,6 +1,6 @@
 # PDFnorris — notes de version
 
-## V1.12 — Interface multilingue (en préparation)
+## V1.12 — Interface multilingue
 
 - Sélection du français, de l’anglais ou de l’espagnol sur l’accueil et dans Aide et réglages. Le choix reste enregistré localement.
 - Traduction des commandes principales, des panneaux d’édition, des dialogues PDF et de l’OCR/export, ainsi que des messages PDFnorris courants.

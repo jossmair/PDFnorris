@@ -37,9 +37,11 @@ VersionInfoDescription=Installation de PDFnorris
 
 [Languages]
 Name: french; MessagesFile: compiler:Languages\French.isl
+Name: english; MessagesFile: compiler:Default.isl
+Name: spanish; MessagesFile: compiler:Languages\Spanish.isl
 
 [Tasks]
-Name: desktopicon; Description: Créer un raccourci sur le Bureau; Flags: unchecked; Check: not IsSmokeTest
+Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked; Check: not IsSmokeTest
 
 [Files]
 Source: "{#AppExecutable}"; DestDir: {app}; DestName: PDFnorris.exe; Flags: ignoreversion
@@ -50,7 +52,7 @@ Name: {userprograms}\Ergonatus\PDFnorris; Filename: {app}\PDFnorris.exe; IconFil
 Name: {userdesktop}\PDFnorris; Filename: {app}\PDFnorris.exe; IconFilename: {app}\PDFnorris.exe; IconIndex: 0; WorkingDir: {app}; Tasks: desktopicon; Check: not IsSmokeTest
 
 [Run]
-Filename: {app}\PDFnorris.exe; Description: Ouvrir PDFnorris; Flags: nowait postinstall skipifsilent
+Filename: {app}\PDFnorris.exe; Description: "{cm:LaunchProgram,PDFnorris}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function IsSmokeTest: Boolean;

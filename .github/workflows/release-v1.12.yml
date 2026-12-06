@@ -1,0 +1,143 @@
+name: PDFnorris V1.12 GitHub release
+on:
+  push:
+    branches: [release/pdfnorris-v1.12]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pdfnorris-release-v1-12
+  cancel-in-progress: false
+env:
+  RUST_VERSION: '1.99.1'
+jobs:
+  audit:
+    if: github.repository == 'jossmair/PDFnorris' && github.ref == 'refs/heads/release/pdfnorris-v1.12'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup override set "$RUST_VERSION"
+          cargo install cargo-audit --version 0.22.2 --locked --no-default-features
+          cargo audit --deny yanked
+  windows:
+    if: github.repository == 'jossmair/PDFnorris' && github.ref == 'refs/heads/release/pdfnorris-v1.12'
+    runs-on: windows-2025
+    timeout-minutes: 65
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Set up tooling and local OCR
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install $env:RUST_VERSION --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set $env:RUST_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $capability = Get-WindowsCapability -Online -Name 'Language.OCR~~~fr-FR~0.0.1.0'
+          if ($capability.State -ne 'Installed') { Add-WindowsCapability -Online -Name 'Language.OCR~~~fr-FR~0.0.1.0' -ErrorAction Stop }
+          if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe') -and -not (Test-Path 'C:/Program Files/Inno Setup 7/ISCC.exe')) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Test release sources on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((Get-Content Cargo.toml -Raw) -notmatch '(?m)^version = "1\.0\.12"$') { throw 'Expected PDFnorris 1.0.12.' }
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force test-output | Out-Null
+          cargo test --locked -j 2 -- --test-threads=2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build installer and portable ZIP from one executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./build.ps1 -SkipTests
+          python scripts/check_source_inventory.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./scripts/package-portable.ps1
+          & ./scripts/package-setup.ps1
+      - name: Verify unattended installation and removal
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installDir = Join-Path $env:RUNNER_TEMP ('PDFnorris-install-' + [guid]::NewGuid())
+          $built = (Get-FileHash -LiteralPath 'runtime/pdfnorris.exe' -Algorithm SHA256).Hash
+          $setup = (Resolve-Path -LiteralPath 'dist/PDFnorris-1.0.12-Setup.exe').Path
+          $proc = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TESTINSTALL=1','/LANG=english', ('/DIR="' + $installDir + '"')) -WindowStyle Hidden -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "Setup failed: $($proc.ExitCode)" }
+          $app = Join-Path $installDir 'PDFnorris.exe'
+          if ((Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash -ne $built) { throw 'Installed binary differs from the portable binary.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'LICENCES.txt'))) { throw 'Missing installed licence notice.' }
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File | Select-Object -First 1
+          if (-not $uninstaller) { throw 'Missing uninstaller.' }
+          $proc = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -WindowStyle Hidden -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "Uninstall failed: $($proc.ExitCode)" }
+          for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $app); $i++) { Start-Sleep -Milliseconds 250 }
+          if (Test-Path -LiteralPath $app) { throw 'Uninstall left the installed program behind.' }
+          $names = @('PDFnorris-1.0.12-Setup.exe','PDFnorris-1.0.12-portable-exe-windows-x64.zip')
+          $names | ForEach-Object { "$((Get-FileHash -LiteralPath (Join-Path dist $_) -Algorithm SHA256).Hash.ToLowerInvariant())  $_" } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pdfnorris-v1.12-release-assets
+          path: |
+            dist/PDFnorris-1.0.12-Setup.exe
+            dist/PDFnorris-1.0.12-portable-exe-windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+  publish:
+    needs: [audit, windows]
+    if: github.repository == 'jossmair/PDFnorris' && github.ref == 'refs/heads/release/pdfnorris-v1.12'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pdfnorris-v1.12-release-assets
+          path: dist
+      - name: Check checksums and publish the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$(find dist -maxdepth 1 -type f | wc -l)" -ne 3 ]; then exit 1; fi
+          (cd dist && sha256sum --strict -c SHA256SUMS.txt)
+          if git ls-remote --exit-code --tags origin refs/tags/v1.12; then
+            echo 'Refusing to overwrite an existing v1.12 tag.'
+            exit 1
+          fi
+          if gh release view v1.12 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite an existing v1.12 release.'
+            exit 1
+          fi
+          gh release create v1.12 dist/PDFnorris-1.0.12-Setup.exe dist/PDFnorris-1.0.12-portable-exe-windows-x64.zip dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title 'PDFnorris V1.12 — Interface multilingue' \
+            --notes-file docs/releases/v1.12.md
+          gh release view v1.12 --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq '.isDraft and ([.assets[].name] | sort == ["PDFnorris-1.0.12-Setup.exe","PDFnorris-1.0.12-portable-exe-windows-x64.zip","SHA256SUMS.txt"])' | grep -qx true
+          gh release edit v1.12 --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view v1.12 --repo "$GITHUB_REPOSITORY" --json isDraft,tagName,url --jq 'select(.isDraft == false and .tagName == "v1.12") | .url' | grep -Fx "https://github.com/$GITHUB_REPOSITORY/releases/tag/v1.12"
