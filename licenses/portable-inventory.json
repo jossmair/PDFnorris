@@ -1,7 +1,7 @@
 {
   "target": "x86_64-pc-windows-msvc",
-  "executable_sha256": "0f4f1c36813e86b46d866d13431de4eed2e2d281ee3901e899a544914232b00a",
-  "cargo_lock_sha256": "5bc91022c67d1036913f3dd3b328242eb74046cde9ba3f32fa8e189ed914926b",
+  "executable_sha256": "aa951fe9b249bee8a19e74d75de05992b6f7ddf65ce251c2cbeeab71fdadd2ef",
+  "cargo_lock_sha256": "785eb3ff98b475bf2f68cb7fe8e149c94af71b92a2eb4c98eac819b98a5fabd3",
   "normal_packages": 261,
   "unique_documents": 154,
   "embedded_fonts": [
@@ -1124,7 +1124,7 @@
     },
     {
       "package": "pdfnorris",
-      "version": "1.0.11",
+      "version": "1.0.13",
       "declared": "MIT OR Apache-2.0",
       "documents": [
         "e83915bdbe28b6db2058201575695d286fb3430966ac8e355b03272894bc07e9"
@@ -1188,7 +1188,7 @@
     },
     {
       "package": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "declared": "Apache-2.0 OR MIT",
       "documents": [
         "fe2a9817987f862eaced948f0468c7f51d2fedfc48c5c505b246a49a3870e9a5"
@@ -2161,7 +2161,7 @@
         "glow 0.17.0",
         "itoa 1.0.18",
         "once_cell 1.21.4",
-        "pin-project-lite 0.2.17",
+        "pin-project-lite 0.2.19",
         "proc-macro-crate 3.5.0",
         "proc-macro2 1.0.107",
         "quote 1.0.47",
@@ -2188,7 +2188,7 @@
         "cargo-registry/glow-0.17.0/LICENSE-MIT",
         "cargo-registry/itoa-1.0.18/LICENSE-MIT",
         "cargo-registry/once_cell-1.21.4/LICENSE-MIT",
-        "cargo-registry/pin-project-lite-0.2.17/LICENSE-MIT",
+        "cargo-registry/pin-project-lite-0.2.19/LICENSE-MIT",
         "cargo-registry/proc-macro-crate-3.5.0/LICENSE-MIT",
         "cargo-registry/proc-macro2-1.0.107/LICENSE-MIT",
         "cargo-registry/quote-1.0.47/LICENSE-MIT",
@@ -3668,5 +3668,5 @@
       ]
     }
   },
-  "bundle_sha256": "f106d5bea03713b3e5adfb61c64c5fb8af4299d6918d6e6f8e4ab7460e30175d"
+  "bundle_sha256": "261021e7b2e41e7a6e4dfb4f02157f056a0b89f73d9de256ef7eb08ec80804b5"
 }

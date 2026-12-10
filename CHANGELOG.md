@@ -1,5 +1,12 @@
 # PDFnorris — notes de version
 
+## V1.13 — Cinq langues et globe
+
+- Sélecteur de langue accessible depuis le globe à côté de Réduire, avec cinq drapeaux et mémorisation du choix.
+- Ajout de l’italien et de l’allemand, notamment dans l’aide, l’impression, la récupération et l’OCR.
+- Logo d’accueil avec le slogan dans la langue choisie.
+- Bouton pour afficher ou masquer les miniatures en Lecture et en Modification.
+
 ## V1.12 — Interface multilingue
 
 - Sélection du français, de l’anglais ou de l’espagnol sur l’accueil et dans Aide et réglages. Le choix reste enregistré localement.

@@ -15,5 +15,5 @@ pub mod transfer;
 /// Public application identity, shared by the window and welcome screen.
 pub const APP_NAME: &str = "PDFnorris";
 pub const SLOGAN: &str = "Aucun PDF ne lui résiste.";
-pub const DISPLAY_VERSION: &str = "V1.12";
-pub const WINDOW_TITLE: &str = "PDFnorris V1.12 — Aucun PDF ne lui résiste.";
+pub const DISPLAY_VERSION: &str = "V1.13";
+pub const WINDOW_TITLE: &str = "PDFnorris V1.13 — Aucun PDF ne lui résiste.";
