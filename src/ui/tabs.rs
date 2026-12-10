@@ -91,7 +91,7 @@ impl App {
                     let mut activate = None;
                     let mut close = None;
                     let mut cards = Vec::new();
-                    let available = (ui.available_width() - 144.).max(32.);
+                    let available = (ui.available_width() - 178.).max(32.);
                     let strip = egui::ScrollArea::horizontal()
                         .id_salt("document-tabs")
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -308,7 +308,7 @@ impl App {
                     if let Some(index) = close {
                         self.close_document(index);
                     }
-                    let free = ui.available_width() - 100.;
+                    let free = ui.available_width() - 134.;
                     if free > 1. {
                         let (_, response) = ui.allocate_exact_size(
                             Vec2::new(free, 28.),
@@ -339,6 +339,7 @@ impl App {
                                 });
                             }
                         }
+                        self.language_button(ui);
                     });
                 });
             });

@@ -5505,8 +5505,16 @@ fn pdfnorris_welcome_identity_and_open_button_fit_small_and_large_windows() {
         assert!(((signature.x0 + signature.x1) / 2. - f64::from(app.canvas.center().x)).abs() < 2.);
         assert!(signature.y0 < f64::from(app.canvas.top()) + 30.);
         assert!(
-            ((signature.x1 - signature.x0) / (signature.y1 - signature.y0) - 4. / 3.).abs() < 0.01
+            ((signature.x1 - signature.x0) / (signature.y1 - signature.y0) - 4. / (3. * 0.84))
+                .abs()
+                < 0.01
         );
+        let slogan = nodes
+            .iter()
+            .find(|(_, n)| n.label().or(n.value()) == Some("« Aucun PDF ne lui résiste. »"))
+            .and_then(|(_, n)| n.bounds())
+            .expect("The slogan is drawn below the artwork");
+        assert!(slogan.y0 >= signature.y1 - 1.);
         assert!(!nodes.iter().any(|(_, n)| matches!(
             n.label().or(n.value()),
             Some("Un logiciel de la suite Ergonatus" | "V1.00")
@@ -6268,18 +6276,48 @@ fn language_picker_changes_the_main_accessible_controls_without_reopening_the_pd
     let (ctx, mut app) = setup();
     ctx.enable_accesskit();
     let original = app.editor.as_ref().unwrap().bytes.clone();
-    app.work.help_open = true;
-    for _ in 0..3 {
-        input_frame(&ctx, &mut app, vec![]);
-    }
-    p0_tab_to(&ctx, &mut app, "Español");
-    p0_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    click_named_control(&ctx, &mut app, "Paramètres");
+    click_named_control(&ctx, &mut app, "Español");
     assert_eq!(app.locale, i18n::Locale::Spanish);
     p0_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
     let out = input_frame(&ctx, &mut app, vec![]);
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
     assert!(nodes.iter().any(|(_, n)| n.label() == Some("Lectura")));
     assert_eq!(app.editor.as_ref().unwrap().bytes, original);
+}
+
+#[test]
+fn localized_help_and_thumbnail_actions_work_in_all_five_languages() {
+    let (ctx, mut app) = setup();
+    ctx.enable_accesskit();
+    for locale in [
+        i18n::Locale::French,
+        i18n::Locale::English,
+        i18n::Locale::Spanish,
+        i18n::Locale::Italian,
+        i18n::Locale::German,
+    ] {
+        app.locale = locale;
+        app.work.help_open = true;
+        let out = input_frame(&ctx, &mut app, vec![]);
+        let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(locale.text("Fermer l’aide")))
+        );
+        p0_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+        assert!(!app.work.help_open);
+        for mode in [Workspace::Read, Workspace::Edit] {
+            app.set_workspace(&ctx, mode);
+            click_named_control(&ctx, &mut app, locale.text("Masquer les miniatures"));
+            input_frame(&ctx, &mut app, vec![]);
+            assert!(app.thumbnail_visible.is_empty());
+            click_named_control(&ctx, &mut app, locale.text("Afficher les miniatures"));
+            input_frame(&ctx, &mut app, vec![]);
+            assert!(!app.thumbnail_visible.is_empty());
+        }
+    }
 }
 
 #[test]
@@ -6294,6 +6332,16 @@ fn localized_welcome_controls_fit_the_minimum_window() {
             i18n::Locale::Spanish,
             "Abrir un documento PDF",
             "Elegir un archivo…",
+        ),
+        (
+            i18n::Locale::Italian,
+            "Apri un documento PDF",
+            "Scegli un file…",
+        ),
+        (
+            i18n::Locale::German,
+            "PDF-Dokument öffnen",
+            "Datei auswählen…",
         ),
     ] {
         let ctx = egui::Context::default();
@@ -6319,7 +6367,7 @@ fn localized_welcome_controls_fit_the_minimum_window() {
             .as_ref()
             .unwrap()
             .nodes;
-        for label in [title, action, "Français", "English", "Español"] {
+        for label in [title, action, locale.text("Paramètres")] {
             let rect = nodes
                 .iter()
                 .find(|(_, node)| node.label().or(node.value()) == Some(label))

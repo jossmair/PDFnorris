@@ -1,3 +1,6 @@
+#[path = "i18n_extra.rs"]
+mod extra;
+
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -6,10 +9,18 @@ pub(crate) enum Locale {
     French,
     English,
     Spanish,
+    Italian,
+    German,
 }
 
 impl Locale {
-    const ALL: [Self; 3] = [Self::French, Self::English, Self::Spanish];
+    const ALL: [Self; 5] = [
+        Self::French,
+        Self::English,
+        Self::Spanish,
+        Self::Italian,
+        Self::German,
+    ];
 
     pub(crate) fn for_context(ctx: &egui::Context) -> Self {
         ctx.data(|d| d.get_temp(egui::Id::new("pdfnorris-interface-locale")))
@@ -24,7 +35,17 @@ impl Locale {
         if self == Self::French {
             return french;
         }
+        if let Some((italian, german)) = extra::southern_and_german(french) {
+            match self {
+                Self::Italian => return italian,
+                Self::German => return german,
+                _ => {}
+            }
+        }
         let (english, spanish) = match french {
+            "Paramètres" => ("Settings", "Configuración"),
+            "Masquer les miniatures" => ("Hide thumbnails", "Ocultar miniaturas"),
+            "Afficher les miniatures" => ("Show thumbnails", "Mostrar miniaturas"),
             "Aide et réglages · F1" => ("Help and settings · F1", "Ayuda y ajustes · F1"),
             "Lecture" => ("Read", "Lectura"),
             "Modifier" => ("Edit", "Editar"),
@@ -888,7 +909,7 @@ impl Locale {
         };
         match self {
             Self::French => french,
-            Self::English => english,
+            Self::English | Self::Italian | Self::German => english,
             Self::Spanish => spanish,
         }
     }
@@ -933,6 +954,10 @@ impl Locale {
             (Self::English, _) => format!("{count} results"),
             (Self::Spanish, 1) => "1 resultado".into(),
             (Self::Spanish, _) => format!("{count} resultados"),
+            (Self::Italian, 1) => "1 risultato".into(),
+            (Self::Italian, _) => format!("{count} risultati"),
+            (Self::German, 1) => "1 Ergebnis".into(),
+            (Self::German, _) => format!("{count} Ergebnisse"),
         }
     }
 
@@ -941,6 +966,8 @@ impl Locale {
             Self::French => "Annuler",
             Self::English => "Cancel",
             Self::Spanish => "Cancelar",
+            Self::Italian => "Annulla",
+            Self::German => "Abbrechen",
         }
     }
 
@@ -956,6 +983,14 @@ impl Locale {
             (Self::Spanish, _, true) => format!("Copiar {count} páginas"),
             (Self::Spanish, 1, false) => "1 página".into(),
             (Self::Spanish, _, false) => format!("{count} páginas"),
+            (Self::Italian, 1, true) => "Copia 1 pagina".into(),
+            (Self::Italian, _, true) => format!("Copia {count} pagine"),
+            (Self::Italian, 1, false) => "1 pagina".into(),
+            (Self::Italian, _, false) => format!("{count} pagine"),
+            (Self::German, 1, true) => "1 Seite kopieren".into(),
+            (Self::German, _, true) => format!("{count} Seiten kopieren"),
+            (Self::German, 1, false) => "1 Seite".into(),
+            (Self::German, _, false) => format!("{count} Seiten"),
         }
     }
 
@@ -964,6 +999,8 @@ impl Locale {
             Self::French => format!("{count} pages sélectionnées"),
             Self::English => format!("{count} pages selected"),
             Self::Spanish => format!("{count} páginas seleccionadas"),
+            Self::Italian => format!("{count} pagine selezionate"),
+            Self::German => format!("{count} ausgewählte Seiten"),
         }
     }
 
@@ -972,6 +1009,18 @@ impl Locale {
             Self::French => format!("Fermer {name}"),
             Self::English => format!("Close {name}"),
             Self::Spanish => format!("Cerrar {name}"),
+            Self::Italian => format!("Chiudi {name}"),
+            Self::German => format!("{name} schließen"),
+        }
+    }
+
+    fn flag(self) -> egui::ImageSource<'static> {
+        match self {
+            Self::French => egui::include_image!("../../assets/icons/flag-fr.svg"),
+            Self::English => egui::include_image!("../../assets/icons/flag-en.svg"),
+            Self::Spanish => egui::include_image!("../../assets/icons/flag-es.svg"),
+            Self::Italian => egui::include_image!("../../assets/icons/flag-it.svg"),
+            Self::German => egui::include_image!("../../assets/icons/flag-de.svg"),
         }
     }
 
@@ -980,6 +1029,8 @@ impl Locale {
             Self::French => "Français",
             Self::English => "English",
             Self::Spanish => "Español",
+            Self::Italian => "Italiano",
+            Self::German => "Deutsch",
         }
     }
 }
@@ -999,16 +1050,25 @@ pub(super) fn load(path: &std::path::Path) -> Option<Locale> {
 }
 
 impl App {
-    pub(super) fn language_controls(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn language_button(&mut self, ui: &mut egui::Ui) {
         let old_locale = self.locale;
-        ui.label(old_locale.text("Langue de l’interface"));
-        ui.horizontal_wrapped(|ui| {
+        let label = old_locale.text("Paramètres");
+        let response = icons::button(ui, Icon::Globe, label, false, true, 30.).on_hover_text(label);
+        egui::Popup::menu(&response).show(|ui| {
+            ui.set_min_width(182.);
             for locale in Locale::ALL {
+                let image = egui::Image::new(locale.flag()).fit_to_exact_size(Vec2::new(24., 16.));
                 if ui
-                    .selectable_label(old_locale == locale, locale.name())
+                    .add(
+                        egui::Button::image_and_text(image, locale.name())
+                            .selected(old_locale == locale)
+                            .corner_radius(6.)
+                            .min_size(Vec2::new(182., 30.)),
+                    )
                     .clicked()
                 {
                     self.locale = locale;
+                    ui.close();
                 }
             }
         });

@@ -293,19 +293,35 @@ impl App {
                         self.fit = Fit::Page;
                     }
                 });
-                if self.workspace == Workspace::Read {
-                    rail_row(ui, cell, |ui| {
-                        if action(
+                rail_row(ui, cell, |ui| {
+                    let label = if self.thumbnails {
+                        "Masquer les miniatures"
+                    } else {
+                        "Afficher les miniatures"
+                    };
+                    if action(
+                        ui,
+                        Icon::Thumbnails,
+                        locale.text(label),
+                        self.thumbnails,
+                        enabled,
+                    ) {
+                        self.thumbnails = !self.thumbnails;
+                        self.page_drag = None;
+                        self.page_tab_hover = None;
+                    }
+                    if self.workspace == Workspace::Read
+                        && action(
                             ui,
                             Icon::Fullscreen,
                             locale.text("Lecture plein écran · F11"),
                             false,
                             enabled,
-                        ) {
-                            self.set_fullscreen(&ctx, true);
-                        }
-                    });
-                }
+                        )
+                    {
+                        self.set_fullscreen(&ctx, true);
+                    }
+                });
             });
     }
     fn thumbnails(&mut self, root: &mut egui::Ui) {

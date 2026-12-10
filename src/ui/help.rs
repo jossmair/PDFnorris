@@ -219,7 +219,6 @@ impl App {
     }
     fn help_preferences(&mut self, ui: &mut egui::Ui) {
         let locale = self.locale;
-        self.language_controls(ui);
         ui.add_space(8.);
         self.interface_size_controls(ui);
         if !self.work.journal.entries.is_empty() {

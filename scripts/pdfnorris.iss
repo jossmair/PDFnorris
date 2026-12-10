@@ -39,6 +39,8 @@ VersionInfoDescription=Installation de PDFnorris
 Name: french; MessagesFile: compiler:Languages\French.isl
 Name: english; MessagesFile: compiler:Default.isl
 Name: spanish; MessagesFile: compiler:Languages\Spanish.isl
+Name: italian; MessagesFile: compiler:Languages\Italian.isl
+Name: german; MessagesFile: compiler:Languages\German.isl
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked; Check: not IsSmokeTest

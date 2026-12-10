@@ -57,29 +57,24 @@ impl App {
                             .max_rect(signature)
                             .layout(egui::Layout::top_down(egui::Align::Center)),
                     );
-                    if locale == i18n::Locale::French {
-                        header.add(
-                            egui::Image::from_bytes(
-                                "bytes://pdfnorris-welcome.png",
-                                include_bytes!("../../assets/pdfnorris-welcome.png").as_slice(),
-                            )
-                            .fit_to_exact_size(logo_size)
-                            .maintain_aspect_ratio(false)
-                            .alt_text(format!(
-                                "{} — {}",
-                                pdfnorris::APP_NAME,
-                                locale.text(pdfnorris::SLOGAN)
-                            )),
-                        );
-                    } else {
-                        let (mark, _) = header.allocate_exact_size(
-                            Vec2::splat((logo_height * 0.6).min(100.)),
-                            egui::Sense::hover(),
-                        );
-                        icons::draw(header.painter(), Icon::Brand, mark, Color32::WHITE);
-                        header.strong(pdfnorris::APP_NAME);
-                        header.label(locale.text(pdfnorris::SLOGAN));
-                    }
+                    let slogan = locale.text(pdfnorris::SLOGAN);
+                    let artwork_height = logo_height * 0.84;
+                    header.add(
+                        egui::Image::from_bytes(
+                            "bytes://pdfnorris-welcome.png",
+                            include_bytes!("../../assets/pdfnorris-welcome.png").as_slice(),
+                        )
+                        .uv(Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 0.84)))
+                        .fit_to_exact_size(Vec2::new(logo_size.x, artwork_height))
+                        .maintain_aspect_ratio(false)
+                        .alt_text(format!("{} — {slogan}", pdfnorris::APP_NAME)),
+                    );
+                    header.label(
+                        egui::RichText::new(format!("« {slogan} »"))
+                            .strong()
+                            .size((logo_height * 0.073).clamp(10., 17.))
+                            .color(Color32::from_rgb(25, 30, 37)),
+                    );
                     ui.vertical_centered(|ui| {
                         ui.add_space(((welcome.height() - 170.) / 2.).max(12.));
                         let r = ui
@@ -101,8 +96,6 @@ impl App {
                         {
                             self.pick_open();
                         }
-                        ui.add_space(12.);
-                        self.language_controls(ui);
                     });
                     return;
                 };
