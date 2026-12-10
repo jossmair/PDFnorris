@@ -64,6 +64,37 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo "+$env:RUST_VERSION" build --locked --release --target-dir target-release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Stage the compiled application for an interactive test desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup override set $env:RUST_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = 'target-release/release/pdfnorris.exe'
+          New-Item -ItemType Directory -Force runtime, 'desktop-kit/scripts', 'desktop-kit/assets', 'desktop-kit/licenses' | Out-Null
+          Copy-Item -LiteralPath $exe -Destination runtime/pdfnorris.exe
+          & python scripts/generate_licenses.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath $exe -Destination desktop-kit/PDFnorris.exe
+          Copy-Item -LiteralPath assets/pdfnorris.png -Destination desktop-kit/assets
+          Copy-Item -LiteralPath licenses/LICENCES.txt -Destination desktop-kit/licenses
+          $scripts = @('store-localization-windows.ps1','store-localization-fixture.py','store-localization-msix.ps1','store-localization-README.md')
+          foreach ($script in $scripts) { Copy-Item -LiteralPath (Join-Path scripts $script) -Destination desktop-kit/scripts }
+          $log = [ordered]@{
+            sourceCommit = $env:GITHUB_SHA
+            exeSHA256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+            status = 'compiled-only-not-verified-not-for-distribution'
+          }
+          $log | ConvertTo-Json | Set-Content -LiteralPath desktop-kit/build.json -Encoding utf8
+      - name: Retain the interactive test kit even if hosted graphics cannot launch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pdfnorris-localization-desktop-test-kit
+          path: desktop-kit/
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify native Open and Save As; capture real localized app pixels
         shell: powershell
         run: |
@@ -76,8 +107,6 @@ jobs:
         env:
           STORE_VERSION: ${{ inputs.store_version || '1.0.12.0' }}
         run: |
-          & python scripts/generate_licenses.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & powershell.exe -NoProfile -File scripts/store-localization-msix.ps1 -Executable target-release/release/pdfnorris.exe -EvidenceDirectory test-output/store-localization -OutputDirectory test-output/store-candidate -Version $env:STORE_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Keep the unsigned candidate separate from screenshot evidence
