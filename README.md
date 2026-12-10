@@ -14,15 +14,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.13/PDFnorris-1.0.13-Setup.exe"><img src="assets/telecharger-installateur.svg" alt="Installer PDFnorris V1.13 pour Windows" width="310"></a>
+  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.14/PDFnorris-1.0.14-Setup.exe"><img src="assets/telecharger-installateur.svg" alt="Installer PDFnorris V1.14 pour Windows" width="310"></a>
   &nbsp;
-  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.13/PDFnorris-1.0.13-portable-exe-windows-x64.zip"><img src="assets/telecharger-portable.svg" alt="Télécharger le ZIP portable V1.13" width="310"></a>
+  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.14/PDFnorris-1.0.14-portable-exe-windows-x64.zip"><img src="assets/telecharger-portable.svg" alt="Télécharger le ZIP portable V1.14" width="310"></a>
 </p>
 
 <p align="center">
-  <strong>V1.13</strong> &nbsp;·&nbsp;
-  <a href="https://github.com/jossmair/PDFnorris/releases/tag/v1.13">Les nouveautés</a> &nbsp;·&nbsp;
-  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.13/SHA256SUMS.txt">Empreintes SHA-256</a> &nbsp;·&nbsp;
+  <strong>V1.14</strong> &nbsp;·&nbsp;
+  <a href="https://github.com/jossmair/PDFnorris/releases/tag/v1.14">Les nouveautés</a> &nbsp;·&nbsp;
+  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.14/SHA256SUMS.txt">Empreintes SHA-256</a> &nbsp;·&nbsp;
   <a href="#bien-démarrer">Bien démarrer</a>
 </p>
 
@@ -33,9 +33,7 @@
 Sélectionnez un bloc, modifiez son texte et ajustez sa mise en forme dans le panneau de droite.
 Police, taille, couleurs, alignement, puces et interligne : les réglages restent à portée de main.
 
-[![Modification d’un PDF dans la V1.01 : bloc de texte sélectionné et panneau de mise en forme](assets/screenshots/modifier-v101.png)](assets/screenshots/modifier-v101.png)
-
-<p align="center"><sub>Une vraie capture de PDFnorris V1.01. Cliquez sur les images pour les afficher en grand.</sub></p>
+[![Texte d’un scan sélectionné après OCR dans PDFnorris V1.13](assets/screenshots/modifier-ocr-v113.jpg)](assets/screenshots/modifier-ocr-v113.jpg)
 
 ## Une nouvelle famille d’icônes
 
@@ -55,32 +53,9 @@ Dans Lecture, utilisez l’icône plein écran ou **F11**. La main est activée 
 | :--- | :--- | :--- |
 | Lire, rechercher, surligner et commenter. | Corriger un texte, ajouter une image, dessiner et compléter un tableau. | Assembler des PDF, réordonner, dupliquer, tourner ou extraire des pages. |
 
-<table>
-  <tr>
-    <td width="50%">
-      <strong>Lire et annoter</strong><br>
-      Le document au centre, les commandes à gauche.<br><br>
-      <a href="assets/screenshots/lecture-v101.png"><img src="assets/screenshots/lecture-v101.png" alt="Mode Lecture de PDFnorris V1.01 avec miniatures et outils orange" width="100%"></a>
-    </td>
-    <td width="50%">
-      <strong>Réorganiser d’un geste</strong><br>
-      Un aperçu de déplacement et un repère d’insertion visibles.<br><br>
-      <a href="assets/screenshots/pages-v101.png"><img src="assets/screenshots/pages-v101.png" alt="Glisser-déposer d’une page avec aperçu et repère d’insertion orange" width="100%"></a>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <strong>Dessiner et compléter</strong><br>
-      Traits, formes et tableaux ; couleur et épaisseur au choix.<br><br>
-      <a href="assets/screenshots/dessin-v101.png"><img src="assets/screenshots/dessin-v101.png" alt="Outil Dessin de PDFnorris V1.01 avec tableau sélectionné et palette de couleurs" width="100%"></a>
-    </td>
-    <td width="50%">
-      <strong>Ouvrir et commencer</strong><br>
-      Glissez votre PDF dans la fenêtre ou choisissez un fichier.<br><br>
-      <a href="assets/screenshots/accueil-v101.png"><img src="assets/screenshots/accueil-v101.png" alt="Accueil clair de PDFnorris V1.01 avec son logo et la commande Ouvrir" width="100%"></a>
-    </td>
-  </tr>
-</table>
+| Lecture d’une fiche de fractions | Aide intégrée |
+| --- | --- |
+| [![Fiche synthétique en Lecture dans PDFnorris V1.13](assets/screenshots/lecture-v113.jpg)](assets/screenshots/lecture-v113.jpg) | [![Aide en anglais dans PDFnorris V1.13](assets/screenshots/aide-v113.jpg)](assets/screenshots/aide-v113.jpg) |
 
 ## Et pour aller plus loin
 
@@ -98,7 +73,7 @@ Dans Lecture, utilisez l’icône plein écran ou **F11**. La main est activée 
 
 | **Sur votre PC** | **À emporter** |
 | :--- | :--- |
-| [Téléchargez l’installeur Windows](https://github.com/jossmair/PDFnorris/releases/download/v1.13/PDFnorris-1.0.13-Setup.exe), puis suivez l’assistant. | [Téléchargez le ZIP portable](https://github.com/jossmair/PDFnorris/releases/download/v1.13/PDFnorris-1.0.13-portable-exe-windows-x64.zip), puis extrayez-le entièrement. |
+| [Téléchargez l’installeur Windows](https://github.com/jossmair/PDFnorris/releases/download/v1.14/PDFnorris-1.0.14-Setup.exe), puis suivez l’assistant. | [Téléchargez le ZIP portable](https://github.com/jossmair/PDFnorris/releases/download/v1.14/PDFnorris-1.0.14-portable-exe-windows-x64.zip), puis extrayez-le entièrement. |
 | Installation pour votre compte utilisateur. | Lancez **PDFnorris.exe** dans le dossier extrait et gardez **LICENCES.txt** à ses côtés. |
 
 **Windows 10 / 11, 64 bits.** Aucun compte ni abonnement n’est nécessaire.
@@ -114,7 +89,7 @@ L’OCR utilise les langues compatibles installées dans Windows.
 - La limite d’ouverture de cette version est de 256 Mio.
 - Le traitement du clic molette a été repris dans la V1.01. Le test physique avec la souris à l’origine du signalement reste à confirmer.
 
-[Notes de version](https://github.com/jossmair/PDFnorris/releases/tag/v1.13) · [Vérifications détaillées](VALIDATION.md)
+[Notes de version](https://github.com/jossmair/PDFnorris/releases/tag/v1.14) · [Vérifications détaillées](VALIDATION.md)
 
 </details>
 
@@ -125,13 +100,13 @@ Indiquez la version et les étapes à reproduire ; utilisez un exemple sans donn
 
 Le code Rust, les tests et les ressources sont disponibles dans ce dépôt.
 
-[Sources V1.13](https://github.com/jossmair/PDFnorris/tree/v1.13) · [Compiler le logiciel](BUILDING.md) · [Contribuer](CONTRIBUTING.md) · [Feuille de route](ROADMAP.md) · [Sécurité](SECURITY.md)
+[Sources V1.14](https://github.com/jossmair/PDFnorris/tree/v1.14) · [Compiler le logiciel](BUILDING.md) · [Contribuer](CONTRIBUTING.md) · [Feuille de route](ROADMAP.md) · [Sécurité](SECURITY.md)
 
 ---
 
 <p align="center">
   <strong>Prêt à reprendre la main sur vos PDF ?</strong><br><br>
-  <a href="https://github.com/jossmair/PDFnorris/releases/latest"><strong>Télécharger PDFnorris V1.13 →</strong></a>
+  <a href="https://github.com/jossmair/PDFnorris/releases/latest"><strong>Télécharger PDFnorris V1.14 →</strong></a>
 </p>
 
 <p align="center"><sub>Un logiciel de la suite Ergonatus. Issu de <a href="https://github.com/jossmair/PDFinator">PDFinator</a>.<br>Les licences et attributions des composants sont conservées dans les distributions.</sub></p>

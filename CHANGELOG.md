@@ -1,5 +1,11 @@
 # PDFnorris — notes de version
 
+## V1.14 — Maintenance des dépendances
+
+- Mise à jour de serde_json vers 1.0.157 et des trois paquets Serde vers 1.0.230.
+- Ajout d’un test de correction d’une consigne, d’enregistrement d’une copie et de réouverture, avec contrôle de l’original.
+- Captures récentes et recettes séparées par version.
+
 ## V1.13 — Cinq langues et globe
 
 - Sélecteur de langue accessible depuis le globe à côté de Réduire, avec cinq drapeaux et mémorisation du choix.
