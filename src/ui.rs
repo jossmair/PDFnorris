@@ -196,13 +196,19 @@ enum DragMode {
     Corner(usize),
     Create,
 }
+// Live bitmap previews duplicate PDF streams and page pixels. Keep large
+// documents interactive by drawing the selection frame during the gesture.
+fn use_outline_gesture(editor: &Editor) -> bool {
+    editor.bytes.len() >= 16 * 1024 * 1024 || editor.info.pages.len() >= 100
+}
+
 struct Drag {
     selection: Selection,
     mode: DragMode,
     start: Pos2,
     source: Rect,
     current: Rect,
-    background: raster::Background,
+    background: Option<raster::Background>,
     texture: Option<egui::TextureHandle>,
     page_size: Vec2,
     committed: bool,
@@ -988,7 +994,7 @@ impl App {
                     d,
                     s.page,
                     i,
-                    &pdfcraft_edit::ImageChange::Transform(pdfcraft_edit::rect_to_rect(
+                    &pdfcraft_edit::ImageChange::TransformWithClip(pdfcraft_edit::rect_to_rect(
                         s.rect, user,
                     )),
                 )

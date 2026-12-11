@@ -47,6 +47,97 @@ fn png() -> Vec<u8> {
 }
 
 #[test]
+fn moving_an_image_carries_its_mask_but_leaves_the_preceding_decoration() {
+    let doc = pdfcraft_create::blank(595., 842., 1).unwrap();
+    let mut e = Editor::from_bytes(serialize(&doc)).unwrap();
+    e.image_bytes(0, [40., 120., 200., 260.], "test.png", &png(), None)
+        .unwrap();
+    let added = pdfcraft_edit::list_added(&e.doc)[0].obj;
+    let original = e.doc.get(added);
+    let Object::Stream(original) = original.as_ref() else {
+        panic!("expected image content")
+    };
+    let bytes = original.decoded().unwrap();
+    let prefix = b"q 50 130 100 80 re S 50 130 m 150 130 l 150 210 l 50 210 l h W n\n";
+    let content = [prefix.as_slice(), &bytes, b"\nQ\n"].concat();
+    e.doc.set(
+        added,
+        Object::Stream(pdfcraft_cos::Stream::flate(
+            pdfcraft_cos::Dict::new(),
+            &content,
+        )),
+    );
+    let mut e = Editor::from_bytes(serialize(&e.doc)).unwrap();
+    let before = pdfcraft_edit::page_images(&e.doc, 0).unwrap().remove(0);
+    for dx in [50., -20.] {
+        let old = pdfcraft_edit::page_images(&e.doc, 0).unwrap().remove(0);
+        let selected = e
+            .selection_items(0)
+            .unwrap()
+            .into_iter()
+            .find(|item| matches!(item.target, pdfnorris::selection::Target::Object(_)))
+            .unwrap();
+        e.move_selection(0, &[selected.target], [dx, 0.]).unwrap();
+        let after = pdfcraft_edit::page_images(&e.doc, 0).unwrap().remove(0);
+        let expected =
+            pdfcraft_content::Matrix([1., 0., 0., 1., dx, 0.]).bbox(old.visible_rect.unwrap());
+        assert!(
+            after
+                .visible_rect
+                .unwrap()
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (*a - b).abs() < 0.1)
+        );
+        assert_eq!(after.object, before.object);
+        assert!(e.selection_items(0).unwrap().iter().any(|item| {
+            matches!(item.target, pdfnorris::selection::Target::Paint(_))
+                && (item.rect[0] - 50.).abs() < 1.
+                && (item.rect[2] - 150.).abs() < 1.
+        }));
+    }
+}
+
+#[test]
+fn resizing_a_mixed_group_preserves_native_text_and_image() {
+    let mut e = source();
+    e.image_bytes(0, [180., 300., 245., 370.], "test.png", &png(), None)
+        .unwrap();
+    let image = pdfcraft_edit::list_added(&e.doc)[0].obj;
+    e.doc
+        .update_dict(image, |dict| {
+            dict.remove(b"PCAdded");
+        })
+        .unwrap();
+    let mut e = Editor::from_bytes(serialize(&e.doc)).unwrap();
+    let original = e.bytes.clone();
+    let original_text = plain(&e);
+    let initial = e.selection_items(0).unwrap();
+    let targets: Vec<_> = initial.iter().map(|item| item.target).collect();
+    let from = [0., 0., 595., 842.];
+    let to = [20., 30., 496., 703.6];
+    e.resize_selection(0, &targets, from, to).unwrap();
+    let reopened = reopen(&mut e, "resize-mixed-group.pdf");
+    assert_eq!(plain(&reopened), original_text);
+    let after = reopened.selection_items(0).unwrap();
+    let matrix = pdfcraft_content::Matrix(pdfcraft_edit::rect_to_rect(from, to));
+    for before in initial {
+        let expected = matrix.bbox(before.rect);
+        assert!(
+            after.iter().any(|item| item.target == before.target
+                && item
+                    .rect
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| (*a - b).abs() < 0.1)),
+            "{expected:?} vs {after:?}"
+        );
+    }
+    e.undo().unwrap();
+    assert_eq!(e.bytes.as_slice(), original.as_slice());
+}
+
+#[test]
 fn image_crop_preserves_other_images_and_survives_rotation_save_and_undo() {
     use pdfnorris::ocr::ImageSource;
     for rotation in [0_i64, 90, 180, 270] {

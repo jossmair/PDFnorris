@@ -288,7 +288,9 @@ impl Writer {
         self.zip.add(&name, &p.bytes, false);
         self.images.push(name.clone());
         let style = self.style("paragraph", &format!("<style:paragraph-properties fo:margin-top=\"{before}pt\" fo:margin-bottom=\"0pt\" fo:margin-left=\"{}pt\" fo:line-height=\"100%\"/><style:text-properties fo:font-size=\"1pt\"/>", (p.rect[0] - left).max(0.)));
-        let graphic = self.style("graphic", "<style:graphic-properties style:vertical-pos=\"top\" style:vertical-rel=\"baseline\" style:flow-with-text=\"true\" fo:margin-top=\"0pt\" fo:margin-bottom=\"0pt\"/>");
+        // A baseline-relative frame can exceed the printable height in Writer,
+        // even when a scan exactly matches the page dimensions.
+        let graphic = self.style("graphic", "<style:graphic-properties style:vertical-pos=\"top\" style:vertical-rel=\"line\" style:flow-with-text=\"true\" fo:margin-top=\"0pt\" fo:margin-bottom=\"0pt\"/>");
         format!(
             "<text:p text:style-name=\"{style}\"><draw:frame draw:style-name=\"{graphic}\" draw:name=\"Illustration{}\" text:anchor-type=\"as-char\" svg:width=\"{}pt\" svg:height=\"{}pt\"><draw:image xlink:href=\"{name}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/></draw:frame></text:p>",
             self.images.len(),
@@ -677,6 +679,26 @@ mod fraction_geometry_tests {
         ));
         assert!(!declared.contains("Identity"));
     }
+    #[test]
+    fn full_page_scan_uses_the_line_as_its_vertical_reference() {
+        let mut writer = Writer {
+            zip: Zip::default(),
+            styles: String::new(),
+            count: 0,
+            images: Vec::new(),
+            formulas: Vec::new(),
+        };
+        let picture = Picture {
+            rect: [0., 0., 400., 205.],
+            bytes: vec![],
+        };
+
+        let content = writer.picture(&picture, 0., 0.);
+
+        assert!(writer.styles.contains("style:vertical-rel=\"line\""));
+        assert!(content.contains("svg:width=\"400pt\" svg:height=\"205pt\""));
+    }
+
     #[test]
     fn anchored_illustration_keeps_source_position_without_an_inline_paragraph() {
         let mut writer = Writer {

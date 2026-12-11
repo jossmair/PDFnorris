@@ -12,6 +12,12 @@ pub(super) struct State {
     preview: Option<Preview>,
 }
 enum Gesture {
+    Resize {
+        start: Pos2,
+        corner: usize,
+        current: Rect,
+        proportional: bool,
+    },
     Box {
         start: Pos2,
         current: Pos2,
@@ -28,6 +34,7 @@ struct Preview {
     background: Option<egui::TextureHandle>,
     layer: Option<egui::TextureHandle>,
     offset: Vec2,
+    resized: Option<(Rect, Rect)>,
     committed: bool,
 }
 fn bounds(item: &Item, p: &PageInfo) -> Rect {
@@ -35,9 +42,43 @@ fn bounds(item: &Item, p: &PageInfo) -> Rect {
     let b = p.user_to_view(item.rect[2] as f32, item.rect[3] as f32);
     Rect::from_two_pos(Pos2::new(a[0], a[1]), Pos2::new(b[0], b[1]))
 }
+fn corners(rect: Rect) -> [Pos2; 4] {
+    [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ]
+}
+
+fn corner_at(rect: Rect, point: Pos2) -> Option<usize> {
+    corners(rect)
+        .iter()
+        .position(|corner| (*corner - point).length_sq() <= 64.)
+}
+
+fn resize_cursor(corner: usize) -> egui::CursorIcon {
+    if corner.is_multiple_of(2) {
+        egui::CursorIcon::ResizeNwSe
+    } else {
+        egui::CursorIcon::ResizeNeSw
+    }
+}
+
+fn map_rect(rect: Rect, from: Rect, to: Rect) -> Rect {
+    let scale = to.size() / from.size();
+    Rect::from_min_max(
+        to.min + (rect.min - from.min) * scale,
+        to.min + (rect.max - from.min) * scale,
+    )
+}
+
 impl State {
     pub(super) fn is_moving(&self) -> bool {
-        matches!(self.gesture, Some(Gesture::Move { .. }))
+        matches!(
+            self.gesture,
+            Some(Gesture::Move { .. } | Gesture::Resize { .. })
+        )
     }
 
     #[cfg(test)]
@@ -56,7 +97,7 @@ impl State {
             && (self
                 .gesture
                 .as_ref()
-                .is_some_and(|g| matches!(g, Gesture::Move { .. }))
+                .is_some_and(|g| matches!(g, Gesture::Move { .. } | Gesture::Resize { .. }))
                 || self.preview.as_ref().is_some_and(|p| p.committed)))
         .then(|| self.preview.as_ref()?.background.as_ref())
         .flatten()
@@ -130,6 +171,9 @@ impl App {
         let Some(e) = &self.editor else {
             return;
         };
+        if use_outline_gesture(e) {
+            return;
+        }
         let doc = e.doc.clone();
         let scale = (self.zoom * ctx.pixels_per_point()).clamp(0.5, 2.);
         let (tx, rx) = mpsc::channel();
@@ -139,6 +183,7 @@ impl App {
             background: None,
             layer: None,
             offset: Vec2::ZERO,
+            resized: None,
             committed: false,
         });
         std::thread::spawn(move || {
@@ -254,6 +299,55 @@ impl App {
         ctx.request_repaint();
         true
     }
+    fn mixed_resize(&mut self, p: &PageInfo, source: Rect, resized: Rect) -> bool {
+        if (source.min - resized.min).length_sq() + (source.max - resized.max).length_sq() < 0.0001
+            || !self.permit()
+        {
+            return false;
+        }
+        let page = self.marquee.page;
+        let user = |r: Rect| {
+            p.view_rect_to_user([r.left(), r.top(), r.right(), r.bottom()])
+                .map(f64::from)
+        };
+        let from = user(source);
+        let to = user(resized);
+        let matrix = pdfcraft_content::Matrix(pdfcraft_edit::rect_to_rect(from, to));
+        let selected = self.marquee.selected.clone();
+        let targets = selected.iter().map(|item| item.target).collect::<Vec<_>>();
+        let result = self
+            .editor
+            .as_mut()
+            .unwrap()
+            .resize_selection(page, &targets, from, to);
+        if !self.changed(result, page) {
+            return false;
+        }
+        let inventory = self.mixed_inventory(page);
+        self.marquee.selected = selected
+            .iter()
+            .filter_map(|item| {
+                let rect = matrix.bbox(item.rect);
+                inventory
+                    .iter()
+                    .find(|candidate| {
+                        candidate
+                            .rect
+                            .iter()
+                            .zip(rect)
+                            .all(|(a, b)| (*a - b).abs() < 0.25)
+                    })
+                    .cloned()
+            })
+            .collect();
+        self.sync_image_selection(page);
+        if let Some(preview) = &mut self.marquee.preview {
+            preview.resized = Some((source, resized));
+            preview.committed = true;
+        }
+        true
+    }
+
     pub(super) fn mixed_shortcuts(&mut self, ctx: &egui::Context) -> bool {
         if self.image_crop.is_some() {
             return false;
@@ -376,7 +470,8 @@ impl App {
         sheet: Rect,
         response: &egui::Response,
     ) {
-        let all = self.mixed_inventory(page);
+        let mut inventory = (!self.editor.as_ref().is_some_and(use_outline_gesture))
+            .then(|| self.mixed_inventory(page));
         let zoom = self.zoom;
         let local = |pos: Pos2| {
             let v = (pos - sheet.min) / zoom;
@@ -402,12 +497,22 @@ impl App {
                 Some(Gesture::Move { delta, .. }) => delta,
                 _ => preview.offset,
             };
-            ui.painter().image(
-                texture.id(),
-                sheet.translate(delta * zoom),
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
-                Color32::WHITE,
+            let resized = match self.marquee.gesture {
+                Some(Gesture::Resize { current, .. }) => Some((group, current)),
+                _ => preview.resized,
+            };
+            let image = resized.map_or_else(
+                || sheet.translate(delta * zoom),
+                |(from, to)| map_rect(sheet, screen(from), screen(to)),
             );
+            ui.painter()
+                .with_clip_rect(sheet.intersect(ui.clip_rect()))
+                .image(
+                    texture.id(),
+                    image,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+                    Color32::WHITE,
+                );
         }
         let from_margin = self.marquee.gesture.is_none()
             && ui.input(|i| {
@@ -426,8 +531,23 @@ impl App {
         if (response.drag_started_by(egui::PointerButton::Primary) || from_margin)
             && let Some(start) = ui.input(|i| i.pointer.press_origin())
         {
+            let corner = (self.marquee.page == page && group.is_positive())
+                .then(|| corner_at(screen(group).expand(3.), start))
+                .flatten();
             let start = local(start);
-            if self.marquee.page == page
+            if let Some(corner) = corner {
+                if self.marquee.preview.as_ref().is_none_or(|p| p.committed) {
+                    self.mixed_preview(ui.ctx());
+                }
+                let proportional =
+                    self.selected.as_ref().is_none_or(|s| !s.is_image) || self.lock_aspect;
+                self.marquee.gesture = Some(Gesture::Resize {
+                    start,
+                    corner,
+                    current: group,
+                    proportional,
+                });
+            } else if self.marquee.page == page
                 && group.expand(5. / zoom).contains(start)
                 && !self.marquee.selected.is_empty()
             {
@@ -461,7 +581,24 @@ impl App {
         {
             match &mut self.marquee.gesture {
                 Some(Gesture::Box { current, .. }) => *current = local(pos),
-                Some(Gesture::Move { start, delta }) => *delta = local(pos) - *start,
+                Some(Gesture::Move { start, delta }) => {
+                    *delta = local(pos) - *start;
+                    ui.ctx().set_cursor_icon(moving_cursor(ui.ctx()));
+                }
+                Some(Gesture::Resize {
+                    start,
+                    corner,
+                    current,
+                    proportional,
+                }) => {
+                    *current = canvas::drag_rect(
+                        group,
+                        DragMode::Corner(*corner),
+                        local(pos) - *start,
+                        *proportional,
+                    );
+                    ui.ctx().set_cursor_icon(resize_cursor(*corner));
+                }
                 None => {}
             }
         }
@@ -484,39 +621,50 @@ impl App {
                 Some(Gesture::Move { delta, .. }) => delta,
                 _ => Vec2::ZERO,
             };
+            let displayed = match self.marquee.gesture {
+                Some(Gesture::Resize { current, .. }) => current,
+                _ => group.translate(delta),
+            };
             for item in &self.marquee.selected {
+                let item = bounds(item, p);
+                let item = if group.is_positive() {
+                    map_rect(item, group, displayed)
+                } else {
+                    item.translate(delta)
+                };
                 ui.painter().rect_stroke(
-                    screen(bounds(item, p).translate(delta)),
+                    screen(item),
                     1.,
                     Stroke::new(0.8, Color32::from_rgba_unmultiplied(60, 125, 255, 120)),
                     StrokeKind::Outside,
                 );
             }
             if !self.marquee.selected.is_empty() {
-                let r = screen(group.translate(delta)).expand(3.);
+                let r = screen(displayed).expand(3.);
                 ui.painter().rect_stroke(
                     r,
                     2.,
                     Stroke::new(1.5, icons::ACCENT),
                     StrokeKind::Outside,
                 );
-                for point in [
-                    r.left_top(),
-                    r.right_top(),
-                    r.left_bottom(),
-                    r.right_bottom(),
-                ] {
-                    ui.painter().circle_filled(point, 3., Color32::WHITE);
-                    ui.painter()
-                        .circle_stroke(point, 3., Stroke::new(1.2, icons::ACCENT));
+                if group.is_positive() {
+                    for point in corners(r) {
+                        ui.painter().circle_filled(point, 3., Color32::WHITE);
+                        ui.painter()
+                            .circle_stroke(point, 3., Stroke::new(1.2, icons::ACCENT));
+                    }
                 }
-                if response.hovered()
-                    && ui
-                        .ctx()
-                        .pointer_hover_pos()
-                        .is_some_and(|pos| r.contains(pos))
+                if self.marquee.gesture.is_none()
+                    && response.hovered()
+                    && let Some(pos) = ui.ctx().pointer_hover_pos()
                 {
-                    ui.ctx().set_cursor_icon(moving_cursor(ui.ctx()));
+                    if group.is_positive()
+                        && let Some(corner) = corner_at(r, pos)
+                    {
+                        ui.ctx().set_cursor_icon(resize_cursor(corner));
+                    } else if r.contains(pos) {
+                        ui.ctx().set_cursor_icon(moving_cursor(ui.ctx()));
+                    }
                 }
             }
             if self.marquee.gesture.is_some()
@@ -532,6 +680,7 @@ impl App {
                         if !add {
                             self.marquee.selected.clear();
                         }
+                        let all = inventory.get_or_insert_with(|| self.mixed_inventory(page));
                         for item in all.iter().filter(|i| area.contains_rect(bounds(i, p))) {
                             if !self
                                 .marquee
@@ -544,6 +693,12 @@ impl App {
                         }
                         self.sync_image_selection(page);
                         self.mixed_preview(ui.ctx());
+                    }
+                    Gesture::Resize { current, .. } => {
+                        if !self.mixed_resize(p, group, current) {
+                            self.marquee.preview = None;
+                            self.sync_image_selection(page);
+                        }
                     }
                     Gesture::Move { delta, .. } => {
                         if !self.mixed_move(ui.ctx(), delta) {
@@ -558,6 +713,7 @@ impl App {
             && let Some(pos) = response.interact_pointer_pos()
         {
             let point = local(pos);
+            let all = inventory.get_or_insert_with(|| self.mixed_inventory(page));
             let hit = all
                 .iter()
                 .filter(|i| bounds(i, p).expand(3. / zoom).contains(point))

@@ -4810,6 +4810,134 @@ fn properties_recenter_the_page_in_the_visible_canvas_and_keep_manual_zoom() {
 }
 
 #[test]
+fn large_pdf_uses_a_selection_frame_until_an_image_drag_is_released() {
+    for tool in [Tool::Select, Tool::Move] {
+        let (ctx, mut app) = setup();
+        let doc = pdfcraft_create::blank(595., 842., 120).unwrap();
+        let bytes = pdfcraft_cos::write_full(&doc, &Default::default()).unwrap();
+        let mut editor = Editor::from_bytes(bytes).unwrap();
+        let png = pdfnorris::ocr::encode_png(&[220, 40, 30, 255].repeat(20 * 20), 20, 20).unwrap();
+        editor
+            .image_bytes(0, [130., 525., 230., 625.], "test.png", &png, None)
+            .unwrap();
+        let revision = editor.revision();
+        assert!(use_outline_gesture(&editor));
+        app.editor = Some(editor);
+        app.refresh(0);
+        app.set_workspace(&ctx, Workspace::Edit);
+        app.set_tool(&ctx, tool);
+        app.fit = Fit::Manual;
+        app.zoom = 0.8;
+        let selection = app.selection_for(0, Target::Added(0)).unwrap();
+        let page = &app.editor.as_ref().unwrap().info.pages[0];
+        let local = selection.view_rect(page).center().to_vec2();
+        app.selected = Some(selection);
+        if tool == Tool::Select {
+            app.marquee.selected = app.editor.as_ref().unwrap().selection_items(0).unwrap();
+        }
+        for _ in 0..3 {
+            input_frame(&ctx, &mut app, vec![]);
+        }
+        let start = sheet_origin(&app) + local * app.zoom;
+        let end = start + Vec2::new(32., 16.);
+        input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(start)]);
+        input_frame(
+            &ctx,
+            &mut app,
+            vec![pointer_button(start, egui::PointerButton::Primary, true)],
+        );
+        input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+        if tool == Tool::Select {
+            assert!(app.marquee.is_moving());
+            assert!(app.marquee.page_texture(0).is_none());
+        } else {
+            assert!(app.drag.as_ref().unwrap().background.is_none());
+        }
+        assert_eq!(app.editor.as_ref().unwrap().revision(), revision);
+        input_frame(
+            &ctx,
+            &mut app,
+            vec![pointer_button(end, egui::PointerButton::Primary, false)],
+        );
+        let editor = app.editor.as_ref().unwrap();
+        assert_ne!(editor.revision(), revision);
+        let moved = editor.added(0)[0].rect();
+        assert!(
+            moved
+                .iter()
+                .zip([170., 505., 270., 605.])
+                .all(|(a, b)| (*a - b).abs() < 0.001)
+        );
+        if tool == Tool::Select {
+            let page = &editor.info.pages[0];
+            let [x, y] = page.user_to_view(moved[2] as f32, moved[1] as f32);
+            let corner = sheet_origin(&app) + Vec2::new(x, y) * app.zoom + Vec2::splat(3.);
+            drag_pointer(&ctx, &mut app, corner, corner + Vec2::splat(32.));
+            let resized = app.editor.as_ref().unwrap().added(0)[0].rect();
+            assert!(
+                (resized[2] - resized[0] - 140.).abs() < 0.001,
+                "{resized:?}"
+            );
+            assert!(app.marquee.page_texture(0).is_none());
+        }
+    }
+}
+
+#[test]
+fn selection_corners_resize_an_image_or_group_and_undo_together() {
+    for count in [1, 2] {
+        let (ctx, mut app) = setup();
+        app.set_workspace(&ctx, Workspace::Edit);
+        app.set_tool(&ctx, Tool::Select);
+        app.fit = Fit::Manual;
+        app.zoom = 0.8;
+        let png = pdfnorris::ocr::encode_png(&[220, 40, 30, 255].repeat(20 * 20), 20, 20).unwrap();
+        for index in 0..count {
+            let x = 130. + index as f64 * 70.;
+            app.editor
+                .as_mut()
+                .unwrap()
+                .image_bytes(0, [x, 375., x + 50., 425.], "test.png", &png, None)
+                .unwrap();
+        }
+        app.refresh(0);
+        let editor = app.editor.as_ref().unwrap();
+        let original = editor.bytes.clone();
+        let p = editor.info.pages[0].clone();
+        app.marquee.selected = editor.selection_items(0).unwrap().into_iter()
+            .filter(|item| matches!(item.target, pdfnorris::selection::Target::Object(o) if o.kind == ObjectKind::Added))
+            .collect();
+        assert_eq!(app.marquee.selected.len(), count);
+        for _ in 0..2 {
+            input_frame(&ctx, &mut app, vec![]);
+        }
+        let [x, y] = p.user_to_view(130. + (count - 1) as f32 * 70. + 50., 375.);
+        let corner = sheet_origin(&app) + Vec2::new(x, y) * app.zoom + Vec2::splat(3.);
+        let output = input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(corner)]);
+        assert_eq!(
+            output.platform_output.cursor_icon,
+            egui::CursorIcon::ResizeNwSe
+        );
+        let delta = if count == 1 {
+            Vec2::splat(20.)
+        } else {
+            Vec2::new(48., 20.)
+        };
+        drag_pointer(&ctx, &mut app, corner, corner + delta);
+        let editor = app.editor.as_mut().unwrap();
+        let added = editor.added(0);
+        for (index, item) in added.iter().enumerate() {
+            let r = item.rect();
+            assert!((r[0] - (130. + 105. * index as f64)).abs() < 0.2, "{r:?}");
+            assert!((r[2] - r[0] - 75.).abs() < 0.2, "{r:?}");
+            assert!((r[3] - 425.).abs() < 0.2, "{r:?}");
+        }
+        editor.undo().unwrap();
+        assert_eq!(editor.bytes.as_slice(), original.as_slice());
+    }
+}
+
+#[test]
 fn image_movement_uses_a_cross_and_preserves_resize_cursors_and_margin_arrow() {
     for tool in [Tool::Edit, Tool::Move] {
         let (ctx, mut app) = setup();

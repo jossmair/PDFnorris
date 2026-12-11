@@ -382,6 +382,8 @@ pub enum ImageChange {
     /// inside its own scope so a later move or resize carries it along. The pixels stay where
     /// they are; nothing is scaled.
     Crop([f64; 4]),
+    /// Transform the placement only when its existing clip can travel with it.
+    TransformWithClip([f64; 6]),
     /// Draw this image XObject instead, in the same place.
     Replace(ObjRef),
     Delete,
@@ -465,7 +467,10 @@ pub fn change_image(doc: &mut Document, page: usize, index: usize, change: &Imag
     let replacement: Vec<Op> = match change {
         ImageChange::Delete => Vec::new(),
         ImageChange::Transform(t) => {
-            return transform_image(doc, &p, &all, &img, *t);
+            return transform_image(doc, &p, &all, &img, *t, false);
+        }
+        ImageChange::TransformWithClip(t) => {
+            return transform_image(doc, &p, &all, &img, *t, true);
         }
         ImageChange::Crop(keep) => {
             return crop_image(doc, &p, &all, &img, *keep);
@@ -524,15 +529,21 @@ fn image_transform_scope(ops: &[Op], target: usize) -> Result<Option<(usize, usi
         matrix: Matrix,
         inherited_clip: bool,
         inherited_path: bool,
+        text_clip_mode: bool,
         selected: bool,
         other_paint: bool,
+        clip_suffix: Option<(usize, Matrix)>,
+        painted_after_clip: bool,
     }
     let mut stack: Vec<Scope> = Vec::new();
     let mut matrix = Matrix::IDENTITY;
     let mut clipped = false;
     let mut path = false;
+    let mut path_start = None;
     let mut pending_clip = false;
     let mut text = false;
+    let mut text_clip_mode = false;
+    let mut text_clip_pending = false;
     let mut at_image = None;
     let mut isolated = None;
     for (index, op) in ops.iter().enumerate() {
@@ -541,16 +552,34 @@ fn image_transform_scope(ops: &[Op], target: usize) -> Result<Option<(usize, usi
                 if stack.len() >= 256 {
                     return Err(EditError::Invalid("the image graphics state is too deeply nested to transform".into()));
                 }
-                stack.push(Scope { start: index, matrix, inherited_clip: clipped, inherited_path: path, selected: false, other_paint: false });
+                stack.push(Scope {
+                    start: index,
+                    matrix,
+                    inherited_clip: clipped,
+                    inherited_path: path,
+                    text_clip_mode,
+                    selected: false,
+                    other_paint: false,
+                    clip_suffix: None,
+                    painted_after_clip: false,
+                });
             }
             b"Q" => {
                 if let Some(scope) = stack.pop() {
                     if scope.selected && !scope.other_paint && !scope.inherited_clip && !scope.inherited_path {
                         // Prefer the innermost scope that contains every active clipping path.
                         isolated.get_or_insert((scope.start, index, scope.matrix));
+                    } else if scope.selected
+                        && !scope.painted_after_clip
+                        && let Some((start, matrix)) = scope.clip_suffix
+                    {
+                        // Artwork before the first clip (such as a frame or fill) stays in
+                        // place. The balanced suffix ends just before this scope's Q.
+                        isolated.get_or_insert((start, index - 1, matrix));
                     }
                     matrix = scope.matrix;
                     clipped = scope.inherited_clip;
+                    text_clip_mode = scope.text_clip_mode;
                 }
             }
             b"cm" => {
@@ -558,11 +587,40 @@ fn image_transform_scope(ops: &[Op], target: usize) -> Result<Option<(usize, usi
                     matrix = Matrix(m).then(&matrix);
                 }
             }
-            b"BT" => text = true,
-            b"ET" => text = false,
-            b"m" | b"l" | b"c" | b"v" | b"y" | b"re" => path = true,
-            b"W" | b"W*" => pending_clip = true,
+            b"BT" => {
+                text = true;
+                text_clip_pending = false;
+            }
+            b"Tr" => text_clip_mode = op.nums::<1>().is_none_or(|[mode]| !(0.0..=3.0).contains(&mode)),
+            b"ET" => {
+                text = false;
+                clipped |= text_clip_pending;
+            }
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"re" => {
+                if !path {
+                    path_start = Some((index, matrix, stack.len()));
+                }
+                path = true;
+            }
+            b"W" | b"W*" => {
+                if !clipped
+                    && !pending_clip
+                    && !text
+                    && let Some((start, basis, depth)) = path_start
+                    && depth == stack.len()
+                    && let Some(scope) = stack.last_mut()
+                    && !scope.inherited_path
+                    && !scope.selected
+                    && ops[start..index].iter().all(|op| matches!(op.op.as_slice(), b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re"))
+                {
+                    scope.clip_suffix = Some((start, basis));
+                }
+                pending_clip = true;
+            }
             _ => {}
+        }
+        if text && text_clip_mode && (op.is("Tj") || op.is("TJ") || op.is("'") || op.op.as_slice() == [34]) {
+            text_clip_pending = true;
         }
         if index == target {
             if text {
@@ -578,12 +636,14 @@ fn image_transform_scope(ops: &[Op], target: usize) -> Result<Option<(usize, usi
         ) {
             for scope in &mut stack {
                 scope.other_paint = true;
+                scope.painted_after_clip |= scope.clip_suffix.is_some();
             }
         }
         if matches!(op.op.as_slice(), b"n" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*") {
             clipped |= pending_clip;
             pending_clip = false;
             path = false;
+            path_start = None;
         }
     }
     let (placement, clipped) = at_image.ok_or_else(|| EditError::Invalid("the image operation is missing".into()))?;
@@ -599,6 +659,7 @@ fn transform_image(
     streams: &[(Object, Vec<u8>)],
     image: &PageImage,
     transform: [f64; 6],
+    preserve_clip: bool,
 ) -> Result<(), EditError> {
     if !transform.iter().all(|v| v.is_finite() && v.abs() <= 1e12) {
         return Err(EditError::Invalid("the image transform must be finite and no larger than 1e12".into()));
@@ -611,7 +672,11 @@ fn transform_image(
     }
     // A private path crop moves with its image regardless of intervening state operators.
     // Shared crops retain the existing fixed-clip behavior, preserving neighbouring paint.
-    let (start, end, placement) = image_transform_scope(&ops, target)?.unwrap_or((target, target, Matrix(image.draw_matrix)));
+    let scope = image_transform_scope(&ops, target)?;
+    if preserve_clip && scope.is_none() {
+        return Err(EditError::Invalid("Cette image partage un masque avec d’autres éléments. La déplacer seule modifierait son cadrage.".into()));
+    }
+    let (start, end, placement) = scope.unwrap_or((target, target, Matrix(image.draw_matrix)));
     let inverse = placement.invert().ok_or_else(|| EditError::Invalid("the image has no area".into()))?;
     let local = placement.then(&Matrix(transform)).then(&inverse);
     if !local.0.iter().all(|v| v.is_finite() && v.abs() <= 1e12) {
@@ -677,7 +742,11 @@ fn crop_image(
     if !ops.get(target).is_some_and(|op| op.is("Do")) {
         return Err(EditError::Invalid("the image operation could not be located".into()));
     }
-    let (start, end, placement) = image_transform_scope(&ops, target)?.unwrap_or((target, target, Matrix(image.draw_matrix)));
+    let (start, end, placement) = image_transform_scope(&ops, target)?.filter(|(start, end, _)| start == end || ops[*start].is("q")).unwrap_or((
+        target,
+        target,
+        Matrix(image.draw_matrix),
+    ));
     let inverse = placement.invert().ok_or_else(|| EditError::Invalid("the image has no area".into()))?;
     let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| inverse.apply(x, y));
     if !corners.iter().all(|(x, y)| x.is_finite() && y.is_finite() && x.abs() <= 1e12 && y.abs() <= 1e12) {

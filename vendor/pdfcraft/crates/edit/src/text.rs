@@ -2855,6 +2855,88 @@ fn vertical_encoding(doc: &Document, font: &Dict) -> Result<bool, EditError> {
 /// Numeric TJ offsets and text rise temporarily move each selected show operation, then
 /// restore both advances and rise. The PDF reader advances the original glyph bytes itself:
 /// no approximate font metrics are used to position following, unselected text (§9.4.4).
+pub(crate) fn resize_blocks(doc: &mut Document, page: usize, indexes: &[usize], transform: Matrix) -> Result<(), EditError> {
+    if indexes.is_empty() {
+        return Ok(());
+    }
+    let p = page_dict(doc, page)?;
+    let streams = content_streams(doc, &p.dict)?;
+    let lines = text_lines(doc, page)?;
+    let blocks = group_blocks(doc, &lines);
+    let mut selected = std::collections::BTreeSet::new();
+    let mut members = Vec::new();
+    for &index in indexes {
+        if formatting_data(doc, page, index)?.is_some() {
+            return Err(EditError::Invalid("Ce bloc mis en forme doit etre redimensionne separement.".into()));
+        }
+        let block = blocks.get(index).ok_or_else(|| EditError::Invalid("a selected paragraph no longer exists".into()))?;
+        for &line in &block.lines {
+            members.push(&lines[line]);
+            selected.extend(lines[line].ops.iter().copied());
+        }
+    }
+    selected.extend(coincident_ops(&lines, &members));
+    let pieces = Pieces::join(&streams.iter().map(|(_, bytes)| bytes.as_slice()).collect::<Vec<_>>());
+    let ops = pieces.parse().ops;
+    let mut matrix = Matrix::IDENTITY;
+    let mut clip_or_complex = false;
+    let mut stack = Vec::new();
+    let mut start = None;
+    let mut patches = HashMap::new();
+    for (index, op) in ops.iter().enumerate() {
+        match op.op.as_slice() {
+            b"q" => stack.push((matrix, clip_or_complex)),
+            b"Q" => {
+                if let Some(saved) = stack.pop() {
+                    (matrix, clip_or_complex) = saved;
+                }
+            }
+            b"cm" => {
+                if let Some(m) = op.nums::<6>() {
+                    matrix = Matrix(m).then(&matrix);
+                }
+            }
+            b"W" | b"W*" => clip_or_complex = true,
+            b"Tr" if op.nums::<1>().is_none_or(|[v]| !(0.0..=3.0).contains(&v)) => clip_or_complex = true,
+            b"BT" => start = Some((index, matrix, clip_or_complex)),
+            b"ET" => {
+                let Some((begin, basis, clipped)) = start.take() else { continue };
+                if selected.range(begin + 1..index).next().is_none() {
+                    continue;
+                }
+                let unsupported = ops[begin + 1..index].iter().enumerate().any(|(i, op)| {
+                    if op.is("Tj") || op.is("TJ") || op.is("'") || op.op.as_slice() == [34] {
+                        !selected.contains(&(begin + 1 + i))
+                    } else {
+                        matches!(op.op.as_slice(), b"cm" | b"q" | b"Q" | b"W" | b"W*" | b"Do" | b"sh" | b"BI")
+                    }
+                });
+                if clipped || clip_or_complex || unsupported {
+                    return Err(EditError::Invalid("Ce texte partage un masque ou un bloc avec d'autres elements.".into()));
+                }
+                let invalid = || EditError::Invalid("invalid resized text placement".into());
+                let local = basis.then(&transform).then(&basis.invert().ok_or_else(invalid)?);
+                let restore = local.invert().ok_or_else(invalid)?;
+                if !local.0.iter().chain(&restore.0).all(|v| v.is_finite() && v.abs() <= 1e12) {
+                    return Err(invalid());
+                }
+                // Restore only the CTM. Later text may inherit fonts and spacing.
+                patches.insert(begin, vec![Op::new("cm", local.0.map(Object::Real).to_vec()), ops[begin].clone()]);
+                patches.insert(index, vec![op.clone(), Op::new("cm", restore.0.map(Object::Real).to_vec())]);
+                selected.retain(|i| !(*i > begin && *i < index));
+            }
+            _ => {}
+        }
+    }
+    if !selected.is_empty() || patches.is_empty() {
+        return Err(EditError::Invalid("a selected text operation cannot be resized".into()));
+    }
+    let data = splice(&pieces, &ops, |i| patches.remove(&i).map_or((Vec::new(), true), |v| (v, false)));
+    let contents = rewritten_contents(doc, &streams, data);
+    doc.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), contents))?;
+    Ok(())
+}
+
 pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize], offset: [f64; 2]) -> Result<(), EditError> {
     if indexes.is_empty() {
         return Ok(());

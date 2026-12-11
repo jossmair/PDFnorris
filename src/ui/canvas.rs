@@ -501,7 +501,7 @@ impl App {
         }
         if let Some(d) = &self.drag {
             if d.selection.page == page {
-                if let Some(t) = &d.background.texture {
+                if let Some(t) = d.background.as_ref().and_then(|b| b.texture.as_ref()) {
                     texture = Some(t.clone());
                 }
             }
@@ -914,7 +914,11 @@ impl App {
                 egui::Sense::click_and_drag(),
             );
             self.block_frame_menu(ui, &response, &s);
-            if response.hovered() {
+            if response.hovered()
+                || self.drag.as_ref().is_some_and(|drag| {
+                    !drag.committed && matches!(drag.mode, DragMode::Corner(i) if i == index)
+                })
+            {
                 ui.ctx().set_cursor_icon(if index % 2 == 0 {
                     egui::CursorIcon::ResizeNwSe
                 } else {
@@ -1056,31 +1060,37 @@ impl App {
         } else {
             None
         };
-        let bytes = match s.target {
-            Target::Image(index) => pdfnorris::document::guarded(|| {
-                let mut doc = e.doc.clone();
-                pdfcraft_edit::change_image(
-                    &mut doc,
+        let outline_only = s.is_image && use_outline_gesture(e);
+        let bytes = if outline_only {
+            Ok(None)
+        } else {
+            match s.target {
+                Target::Image(index) => pdfnorris::document::guarded(|| {
+                    let mut doc = e.doc.clone();
+                    pdfcraft_edit::change_image(
+                        &mut doc,
+                        s.page,
+                        index,
+                        &pdfcraft_edit::ImageChange::Delete,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    pdfcraft_cos::write_incremental(&doc, &pdfcraft_cos::SaveOptions::default())
+                        .map(Arc::new)
+                        .map_err(|e| e.to_string())
+                }),
+                _ => e.preview_without(
                     s.page,
-                    index,
-                    &pdfcraft_edit::ImageChange::Delete,
-                )
-                .map_err(|e| e.to_string())?;
-                pdfcraft_cos::write_incremental(&doc, &pdfcraft_cos::SaveOptions::default())
-                    .map(Arc::new)
-                    .map_err(|e| e.to_string())
-            }),
-            _ => e.preview_without(
-                s.page,
-                match s.target {
-                    Target::Block(i) => Some(i),
-                    _ => None,
-                },
-                match s.target {
-                    Target::Added(i) => Some(i),
-                    _ => None,
-                },
-            ),
+                    match s.target {
+                        Target::Block(i) => Some(i),
+                        _ => None,
+                    },
+                    match s.target {
+                        Target::Added(i) => Some(i),
+                        _ => None,
+                    },
+                ),
+            }
+            .map(Some)
         };
         match bytes {
             Ok(bytes) => {
@@ -1090,12 +1100,14 @@ impl App {
                     start,
                     source,
                     current: source,
-                    background: raster::Background::new(
-                        bytes,
-                        s.page,
-                        (self.zoom * ctx.pixels_per_point()).clamp(0.25, 4.),
-                    ),
-                    texture: if matches!(s.target, Target::New) {
+                    background: bytes.map(|bytes| {
+                        raster::Background::new(
+                            bytes,
+                            s.page,
+                            (self.zoom * ctx.pixels_per_point()).clamp(0.25, 4.),
+                        )
+                    }),
+                    texture: if outline_only || matches!(s.target, Target::New) {
                         None
                     } else {
                         self.raster.frames.get(&s.page).map(|f| f.texture.clone())

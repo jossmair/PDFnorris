@@ -910,10 +910,10 @@ impl App {
                 self.inline = None;
             }
         }
-        if let Some(d) = &mut self.drag {
-            if let Some(error) = d.background.poll(&ctx) {
-                self.message = Some(error);
-            }
+        if let Some(background) = self.drag.as_mut().and_then(|d| d.background.as_mut())
+            && let Some(error) = background.poll(&ctx)
+        {
+            self.message = Some(error);
         }
         if self
             .drag

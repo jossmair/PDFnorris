@@ -124,9 +124,44 @@ pub fn move_objects(doc: &mut Document, page: usize, targets: &[ObjectTarget], o
     let mut work = doc.clone();
     crate::text::translate_blocks(&mut work, page, &indexes(ObjectKind::Text), offset)?;
     crate::images::translate_images(&mut work, page, &indexes(ObjectKind::Image), offset)?;
-    translate_added(&mut work, page, &indexes(ObjectKind::Added), offset)?;
+    transform_added(&mut work, page, &indexes(ObjectKind::Added), Matrix([1.0, 0.0, 0.0, 1.0, offset[0], offset[1]]))?;
     // Placement operators add to size/depth/work budgets, and moving paragraphs can change
     // their grouping. Keep the resulting inventory usable; refuse before swapping otherwise.
+    editable_objects(&work, page)?;
+    *doc = work;
+    Ok(())
+}
+
+/// Resize a group of native PDF objects without recreating the source glyphs or pixels.
+pub fn resize_objects(doc: &mut Document, page: usize, targets: &[ObjectTarget], transform: Matrix) -> Result<(), EditError> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let [sx, b, c, sy, _, _] = transform.0;
+    if targets.len() > MAX_MOVE_OBJECTS
+        || sx <= 0.0
+        || sy <= 0.0
+        || b != 0.0
+        || c != 0.0
+        || !transform.0.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE)
+    {
+        return Err(EditError::Invalid("invalid group resize".into()));
+    }
+    let inventory: BTreeMap<_, _> = editable_objects(doc, page)?.into_iter().map(|o| (o.target, o)).collect();
+    let mut seen = BTreeSet::new();
+    for target in targets {
+        let object = inventory.get(target).ok_or_else(|| EditError::Invalid("a selected object no longer exists".into()))?;
+        if !seen.insert(*target) || !valid_rect(transform.bbox(object.rect)) {
+            return Err(EditError::Invalid("invalid resized object geometry".into()));
+        }
+    }
+    let indexes = |kind| targets.iter().filter(|t| t.kind == kind).map(|t| t.index).collect::<Vec<_>>();
+    let mut work = doc.clone();
+    crate::text::resize_blocks(&mut work, page, &indexes(ObjectKind::Text), transform)?;
+    for index in indexes(ObjectKind::Image) {
+        crate::change_image(&mut work, page, index, &crate::ImageChange::TransformWithClip(transform.0))?;
+    }
+    transform_added(&mut work, page, &indexes(ObjectKind::Added), transform)?;
     editable_objects(&work, page)?;
     *doc = work;
     Ok(())
@@ -231,7 +266,7 @@ fn added_geometry(doc: &Document, page: usize) -> Result<(Pieces, Vec<AddedGeome
     Ok((pieces, geometry))
 }
 
-fn translate_added(doc: &mut Document, page: usize, indexes: &[usize], offset: [f64; 2]) -> Result<(), EditError> {
+fn transform_added(doc: &mut Document, page: usize, indexes: &[usize], transform: Matrix) -> Result<(), EditError> {
     if indexes.is_empty() {
         return Ok(());
     }
@@ -241,17 +276,16 @@ fn translate_added(doc: &mut Document, page: usize, indexes: &[usize], offset: [
     let ops = pieces.parse().ops;
     let mut replacements = BTreeMap::new();
     let mut parameters = Vec::new();
-    let linear = |inverse: Matrix| {
-        let [a, b, c, d, _, _] = inverse.0;
-        [a * offset[0] + c * offset[1], b * offset[0] + d * offset[1]]
-    };
     for index in indexes {
         let g = geometry.get(*index).ok_or_else(|| EditError::Invalid("a selected added item no longer exists".into()))?;
-        let delta = linear(g.origin.then(&g.outside).invert().ok_or_else(|| EditError::Invalid("an added item has no area".into()))?);
-        let outer_delta = linear(g.outside.invert().ok_or_else(|| EditError::Invalid("an added item has no area".into()))?);
-        let current = g.current.then(&Matrix([1.0, 0.0, 0.0, 1.0, outer_delta[0], outer_delta[1]]));
-        let r = g.local_rect;
-        let rect = [r[0] + delta[0], r[1] + delta[1], r[2] + delta[0], r[3] + delta[1]];
+        let local = |basis: Matrix| {
+            basis
+                .invert()
+                .map(|inverse| basis.then(&transform).then(&inverse))
+                .ok_or_else(|| EditError::Invalid("a selected added item has no area".into()))
+        };
+        let current = g.current.then(&local(g.outside)?);
+        let rect = local(g.origin.then(&g.outside))?.bbox(g.local_rect);
         if !valid_rect(rect) || !current.0.iter().all(|v| v.is_finite() && v.abs() <= 1e12) {
             return Err(EditError::Invalid("the added item move is too large".into()));
         }

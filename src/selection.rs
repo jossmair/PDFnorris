@@ -331,7 +331,7 @@ fn paints_change(
     doc: &mut Document,
     page: usize,
     targets: &BTreeSet<usize>,
-    delta: Option<[f64; 2]>,
+    transform: Option<Matrix>,
 ) -> Result<()> {
     if targets.is_empty() {
         return Ok(());
@@ -340,7 +340,7 @@ fn paints_change(
     // Only a move replays each paint's graphics-state prefix. A deletion
     // (including an isolated export preview) replaces paint operators in place
     // and remains bounded by the existing page-byte and operator budgets.
-    if delta.is_some()
+    if transform.is_some()
         && all
             .paints
             .iter()
@@ -356,7 +356,7 @@ fn paints_change(
     let mut appended = Vec::new();
     let mut kept_owned = std::collections::BTreeMap::new();
     let mut in_placed = BTreeSet::new();
-    if let Some(delta) = delta {
+    if let Some(transform) = transform {
         // Move a complete clipped graphics scope in its original stacking order.
         // This keeps grid lines below their labels and translates the clip too.
         let mut scopes = all.scopes.iter().collect::<Vec<_>>();
@@ -369,10 +369,8 @@ fn paints_change(
                 .collect::<Vec<_>>();
             let stays_inside = |p: &Paint| {
                 p.clip.is_none_or(|c| {
-                    p.rect[0] + delta[0] >= c[0]
-                        && p.rect[1] + delta[1] >= c[1]
-                        && p.rect[2] + delta[0] <= c[2]
-                        && p.rect[3] + delta[1] <= c[3]
+                    let r = transform.bbox(p.rect);
+                    r[0] >= c[0] && r[1] >= c[1] && r[2] <= c[2] && r[3] <= c[3]
                 })
             };
             if paints.is_empty()
@@ -388,10 +386,8 @@ fn paints_change(
             }
             let fits = paints.iter().all(|p| {
                 scope.clip.is_none_or(|c| {
-                    p.rect[0] + delta[0] >= c[0]
-                        && p.rect[1] + delta[1] >= c[1]
-                        && p.rect[2] + delta[0] <= c[2]
-                        && p.rect[3] + delta[1] <= c[3]
+                    let r = transform.bbox(p.rect);
+                    r[0] >= c[0] && r[1] >= c[1] && r[2] <= c[2] && r[3] <= c[3]
                 })
             });
             if !fits {
@@ -401,16 +397,10 @@ fn paints_change(
                 .matrix
                 .invert()
                 .ok_or("Transformation non inversible.")?;
-            let a = inverse.apply(0., 0.);
-            let b = inverse.apply(delta[0], delta[1]);
+            let local = scope.matrix.then(&transform).then(&inverse);
             let before = [
                 Op::new("q", vec![]),
-                Op::new(
-                    "cm",
-                    [1., 0., 0., 1., b.0 - a.0, b.1 - a.1]
-                        .map(Object::Real)
-                        .to_vec(),
-                ),
+                Op::new("cm", local.0.map(Object::Real).to_vec()),
                 all.ops[scope.start].clone(),
             ];
             edits.push((
@@ -431,14 +421,8 @@ fn paints_change(
         if in_placed.contains(&paint.id) {
             continue;
         }
-        if let Some(delta) = delta {
-            let r = paint.rect;
-            let moved = [
-                r[0] + delta[0],
-                r[1] + delta[1],
-                r[2] + delta[0],
-                r[3] + delta[1],
-            ];
+        if let Some(transform) = transform {
+            let moved = transform.bbox(paint.rect);
             if paint.in_place
                 && paint.clip.is_none_or(|c| {
                     moved[0] >= c[0] && moved[1] >= c[1] && moved[2] <= c[2] && moved[3] <= c[3]
@@ -448,16 +432,10 @@ fn paints_change(
                     .matrix
                     .invert()
                     .ok_or("Transformation non inversible.")?;
-                let a = inverse.apply(0., 0.);
-                let b = inverse.apply(delta[0], delta[1]);
+                let local = paint.matrix.then(&transform).then(&inverse);
                 let mut content = vec![
                     Op::new("q", vec![]),
-                    Op::new(
-                        "cm",
-                        [1., 0., 0., 1., b.0 - a.0, b.1 - a.1]
-                            .map(Object::Real)
-                            .to_vec(),
-                    ),
+                    Op::new("cm", local.0.map(Object::Real).to_vec()),
                 ];
                 content.extend(paint.path.iter().map(|i| all.ops[*i].clone()));
                 content.push(all.ops[paint.id].clone());
@@ -471,22 +449,17 @@ fn paints_change(
                 ));
                 kept_owned
                     .entry(all.pieces.pieces_of(&all.ops[paint.id]).0)
-                    .or_insert(delta);
+                    .or_insert(transform);
                 in_placed.insert(paint.id);
                 continue;
             }
         }
         // Retain the path's clipping side-effect for following unselected objects.
         edits.push((all.ops[paint.id].span.clone(), b"n\n".to_vec()));
-        if let Some(delta) = delta {
+        if let Some(transform) = transform {
             let mut content = vec![
                 Op::new("q", vec![]),
-                Op::new(
-                    "cm",
-                    [1., 0., 0., 1., delta[0], delta[1]]
-                        .map(Object::Real)
-                        .to_vec(),
-                ),
+                Op::new("cm", transform.0.map(Object::Real).to_vec()),
             ];
             content.extend_from_slice(&all.prefix[..paint.prefix]);
             content.extend(paint.path.iter().map(|i| all.ops[*i].clone()));
@@ -533,12 +506,12 @@ fn paints_change(
             .iter()
             .filter(|p| all.pieces.pieces_of(&all.ops[p.id]).0 == stream_index)
             .all(|p| in_placed.contains(&p.id));
-        if let Some(delta) = kept_owned.get(&stream_index).filter(|_| all_owned_moved)
+        if let Some(transform) = kept_owned.get(&stream_index).filter(|_| all_owned_moved)
             && let Some(Object::String(value)) = d.get(b"PNDrawing")
             && let Ok(mut drawing) =
                 serde_json::from_str::<crate::drawing::Drawing>(&value.to_text())
         {
-            drawing.translate(*delta);
+            drawing.transform(*transform);
             d.set(
                 b"PNDrawing".to_vec(),
                 Object::String(pdfcraft_cos::PdfString::text(
@@ -611,7 +584,12 @@ fn change(
             }
         })
         .collect();
-    paints_change(doc, page, &paints, delta)?;
+    paints_change(
+        doc,
+        page,
+        &paints,
+        delta.map(|[x, y]| Matrix([1., 0., 0., 1., x, y])),
+    )?;
     let objects = targets
         .iter()
         .filter_map(|t| {
@@ -639,6 +617,22 @@ fn change(
             } else {
                 plain.push(t);
             }
+        }
+        let (images, plain): (Vec<_>, Vec<_>) = plain
+            .into_iter()
+            .partition(|target| target.kind == ObjectKind::Image);
+        if images.len() + plain.len() > 1000 {
+            return Err("Sélectionnez au maximum 1 000 objets à déplacer.".into());
+        }
+        let movement = [1., 0., 0., 1., delta[0], delta[1]];
+        for image in images {
+            pdfcraft_edit::change_image(
+                doc,
+                page,
+                image.index,
+                &pdfcraft_edit::ImageChange::TransformWithClip(movement),
+            )
+            .map_err(|e| e.to_string())?;
         }
         if !plain.is_empty() {
             pdfcraft_edit::objects::move_objects(doc, page, &plain, delta)
@@ -754,6 +748,52 @@ impl Editor {
         }
         self.change(false, |doc| change(doc, page, targets, Some(delta)))
     }
+    pub fn resize_selection(
+        &mut self,
+        page: usize,
+        targets: &[Target],
+        from: [f64; 4],
+        to: [f64; 4],
+    ) -> Result<()> {
+        let transform = Matrix(pdfcraft_edit::rect_to_rect(from, to));
+        let [sx, _, _, sy, _, _] = transform.0;
+        if targets.is_empty()
+            || targets.len() > 1000
+            || !transform.0.iter().all(|v| v.is_finite() && v.abs() < 1e7)
+            || sx <= 0.
+            || sy <= 0.
+        {
+            return Err("Redimensionnement invalide.".into());
+        }
+        let inventory = self.selection_items(page)?;
+        let mut paints = BTreeSet::new();
+        let mut objects = Vec::new();
+        for target in targets {
+            if !inventory.iter().any(|i| i.target == *target) {
+                return Err("La sélection a changé.".into());
+            }
+            match *target {
+                Target::Paint(index) => {
+                    if (sx - sy).abs() > 1e-4 {
+                        return Err("Les tracés doivent conserver leurs proportions.".into());
+                    }
+                    paints.insert(index);
+                }
+                Target::Object(object) => objects.push(object),
+                Target::Annotation(_) => {
+                    return Err(
+                        "Les annotations ne peuvent pas être redimensionnées en groupe.".into(),
+                    );
+                }
+            }
+        }
+        self.change(false, |doc| {
+            paints_change(doc, page, &paints, Some(transform))?;
+            pdfcraft_edit::objects::resize_objects(doc, page, &objects, transform)
+                .map_err(|e| e.to_string())
+        })
+    }
+
     pub fn delete_selection(&mut self, page: usize, targets: &[Target]) -> Result<()> {
         self.change(false, |doc| change(doc, page, targets, None))
     }
