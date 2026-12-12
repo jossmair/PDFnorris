@@ -892,18 +892,35 @@ impl App {
         page_rect: Rect,
         page_size: Vec2,
     ) {
-        ui.painter().rect_stroke(
-            outline.expand(1.),
-            0.,
-            Stroke::new(1.3, icons::ACCENT),
-            StrokeKind::Outside,
+        let rotated = s.is_image.then(|| self.image_frame(ui.ctx(), &s)).flatten();
+        let corners = rotated.map_or_else(
+            || marquee::corners(outline),
+            |quad| {
+                if let Some(drag) = self.drag.as_ref().filter(|drag| !drag.committed) {
+                    let scale = drag.current.size() / drag.source.size();
+                    quad.map(|point| {
+                        page_rect.min
+                            + (drag.current.min.to_vec2() + (point - drag.source.min) * scale)
+                                * self.zoom
+                    })
+                } else {
+                    quad.map(|point| page_rect.min + point.to_vec2() * self.zoom)
+                }
+            },
         );
-        let corners = [
-            outline.left_top(),
-            outline.right_top(),
-            outline.right_bottom(),
-            outline.left_bottom(),
-        ];
+        marquee::quad_stroke(ui, corners, 1.3);
+        if s.is_image && self.drag.is_none() {
+            let (_, angle) = marquee::rotation_handle(
+                ui,
+                egui::Id::new(("image-rotation", s.page)),
+                corners,
+                self.locale,
+            );
+            if let Some(angle) = angle {
+                self.rotate_objects(s.page, Some(s), angle);
+                return;
+            }
+        }
         for (index, corner) in corners.into_iter().enumerate() {
             ui.painter().circle_filled(corner, 3.5, Color32::WHITE);
             ui.painter()
@@ -916,21 +933,19 @@ impl App {
             self.block_frame_menu(ui, &response, &s);
             if response.hovered()
                 || self.drag.as_ref().is_some_and(|drag| {
-                    !drag.committed && matches!(drag.mode, DragMode::Corner(i) if i == index)
+                    !drag.committed && matches!(drag.mode, DragMode::Corner(i) | DragMode::OrientedCorner(i, _) if i == index)
                 })
             {
-                ui.ctx().set_cursor_icon(if index % 2 == 0 {
-                    egui::CursorIcon::ResizeNwSe
-                } else {
-                    egui::CursorIcon::ResizeNeSw
-                });
+                ui.ctx().set_cursor_icon(marquee::resize_cursor(corners, index));
             }
             if response.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(start) = ui.input(|i| i.pointer.press_origin()) {
                     self.begin_drag(
                         ui.ctx(),
                         s.clone(),
-                        DragMode::Corner(index),
+                        rotated.map_or(DragMode::Corner(index), |quad| {
+                            DragMode::OrientedCorner(index, quad)
+                        }),
                         start,
                         page_rect,
                         page_size,
@@ -956,6 +971,13 @@ impl App {
                 Pos2::new(outline.right() + 6., outline.bottom() - 10.),
             ),
         ];
+        let edges = if rotated.is_some() {
+            std::array::from_fn(|i| {
+                Rect::from_center_size(corners[i].lerp(corners[(i + 1) % 4], 0.5), Vec2::splat(13.))
+            })
+        } else {
+            edges
+        };
         for (index, edge) in edges.into_iter().enumerate() {
             if !edge.is_positive() {
                 continue;
@@ -1060,36 +1082,23 @@ impl App {
         } else {
             None
         };
-        let outline_only = s.is_image && use_outline_gesture(e);
+        // A rectangle cut from the composed page also contains everything
+        // behind a rotated or transparent picture. Keep those pixels on the page.
+        let outline_only = s.is_image;
         let bytes = if outline_only {
             Ok(None)
         } else {
-            match s.target {
-                Target::Image(index) => pdfnorris::document::guarded(|| {
-                    let mut doc = e.doc.clone();
-                    pdfcraft_edit::change_image(
-                        &mut doc,
-                        s.page,
-                        index,
-                        &pdfcraft_edit::ImageChange::Delete,
-                    )
-                    .map_err(|e| e.to_string())?;
-                    pdfcraft_cos::write_incremental(&doc, &pdfcraft_cos::SaveOptions::default())
-                        .map(Arc::new)
-                        .map_err(|e| e.to_string())
-                }),
-                _ => e.preview_without(
-                    s.page,
-                    match s.target {
-                        Target::Block(i) => Some(i),
-                        _ => None,
-                    },
-                    match s.target {
-                        Target::Added(i) => Some(i),
-                        _ => None,
-                    },
-                ),
-            }
+            e.preview_without(
+                s.page,
+                match s.target {
+                    Target::Block(i) => Some(i),
+                    _ => None,
+                },
+                match s.target {
+                    Target::Added(i) => Some(i),
+                    _ => None,
+                },
+            )
             .map(Some)
         };
         match bytes {
@@ -1253,6 +1262,9 @@ pub(super) fn drag_rect(source: Rect, mode: DragMode, delta: Vec2, proportional:
             Rect::from_min_size(r.min, r.size().max(Vec2::splat(8.)))
         }
         DragMode::Move => source.translate(delta),
+        DragMode::OrientedCorner(corner, quad) => {
+            marquee::oriented_resize(source, quad, corner, delta)
+        }
         DragMode::Corner(corner) => {
             let left = corner == 0 || corner == 3;
             let top = corner == 0 || corner == 1;

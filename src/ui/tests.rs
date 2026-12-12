@@ -1419,6 +1419,8 @@ fn selection_rectangle_moves_text_grid_arrowheads_and_image_together_at_three_zo
         app.undo_redo(false);
         assert_eq!(app.editor.as_ref().unwrap().bytes, original);
         if zoom == 0.8 {
+            // Undo clears the selection and closes the contextual panel.
+            input_frame(&ctx, &mut app, vec![]);
             let start = screen(&app, [-12., 810.]);
             let end = screen(&app, [560., 540.]);
             drag_pointer(&ctx, &mut app, start, end);
@@ -2124,6 +2126,17 @@ fn hand_cursor_is_limited_to_the_sheet_and_returns_to_an_arrow_in_the_margin() {
                 cursor
             };
             assert_eq!(out.platform_output.cursor_icon, expected);
+            if matches!(
+                expected,
+                egui::CursorIcon::Grab | egui::CursorIcon::Grabbing
+            ) {
+                let bitmap = out.platform_output.cursor_image.as_ref().unwrap();
+                assert_eq!(bitmap.size, [20, 20]);
+                assert_eq!(bitmap.hotspot, [10, 7]);
+                assert_eq!(bitmap.rgba[3], 0);
+            } else {
+                assert!(out.platform_output.cursor_image.is_none());
+            }
         }
     }
 }
@@ -4884,6 +4897,228 @@ fn large_pdf_uses_a_selection_frame_until_an_image_drag_is_released() {
 }
 
 #[test]
+fn moving_a_rotated_image_keeps_the_composed_background_on_the_page() {
+    for tool in [Tool::Select, Tool::Move] {
+        let (ctx, mut app) = setup();
+        app.set_workspace(&ctx, Workspace::Edit);
+        app.set_tool(&ctx, tool);
+        app.fit = Fit::Manual;
+        app.zoom = 0.8;
+        let editor = app.editor.as_mut().unwrap();
+        let original_text = editor.blocks(0).unwrap()[0].rect;
+        let png = pdfnorris::ocr::encode_png(&[220, 40, 30, 180].repeat(20 * 20), 20, 20).unwrap();
+        editor
+            .image_bytes(0, [130., 475., 230., 525.], "test.png", &png, None)
+            .unwrap();
+        app.refresh(0);
+        let selection = app.selection_for(0, Target::Added(0)).unwrap();
+        app.rotate_objects(0, Some(selection), 37_f32.to_radians());
+        if tool == Tool::Select {
+            app.marquee.selected = app.editor.as_ref().unwrap().selection_items(0).unwrap().into_iter()
+                .filter(|item| matches!(item.target, pdfnorris::selection::Target::Object(o) if o.kind == ObjectKind::Added))
+                .collect();
+        }
+        for _ in 0..3 {
+            input_frame(&ctx, &mut app, vec![]);
+        }
+        let editor = app.editor.as_ref().unwrap();
+        let before = editor.revision();
+        let selection = app.selected.as_ref().unwrap();
+        let center = selection.view_rect(&editor.info.pages[0]).center();
+        let start = sheet_origin(&app) + center.to_vec2() * app.zoom;
+        let end = start + Vec2::new(32., 16.);
+        input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(start)]);
+        input_frame(
+            &ctx,
+            &mut app,
+            vec![pointer_button(start, egui::PointerButton::Primary, true)],
+        );
+        input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+        if tool == Tool::Select {
+            assert!(app.marquee.is_moving());
+            assert!(app.marquee.page_texture(0).is_none());
+        } else {
+            let drag = app.drag.as_ref().unwrap();
+            assert!(drag.background.is_none() && drag.texture.is_none());
+        }
+        assert_eq!(app.editor.as_ref().unwrap().revision(), before);
+        input_frame(
+            &ctx,
+            &mut app,
+            vec![pointer_button(end, egui::PointerButton::Primary, false)],
+        );
+        let editor = app.editor.as_ref().unwrap();
+        assert_ne!(editor.revision(), before);
+        assert_eq!(editor.blocks(0).unwrap()[0].rect, original_text);
+    }
+}
+
+#[test]
+fn rotation_dial_applies_once_and_original_restores_image_orientation() {
+    let (ctx, mut app) = setup();
+    ctx.enable_accesskit();
+    app.set_workspace(&ctx, Workspace::Edit);
+    app.set_tool(&ctx, Tool::Move);
+    let png = pdfnorris::ocr::encode_png(&[220, 40, 30, 255].repeat(20 * 20), 20, 20).unwrap();
+    app.editor
+        .as_mut()
+        .unwrap()
+        .image_bytes(0, [130., 475., 230., 525.], "test.png", &png, None)
+        .unwrap();
+    app.refresh(0);
+    app.selected = app.selection_for(0, Target::Added(0));
+    let before = app.editor.as_ref().unwrap().revision();
+    let mut output = input_frame(&ctx, &mut app, vec![]);
+    let update = output.platform_output.accesskit_update.take().unwrap();
+    let node = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Angle de rotation"))
+        .unwrap();
+    let bounds = node.1.bounds().unwrap();
+    let center = Pos2::new(
+        ((bounds.x0 + bounds.x1) / 2.) as f32,
+        ((bounds.y0 + bounds.y1) / 2.) as f32,
+    );
+    let start = center - Vec2::new(0., 24.);
+    let end = center + Vec2::new(24., 0.);
+    input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(start)]);
+    input_frame(
+        &ctx,
+        &mut app,
+        vec![pointer_button(start, egui::PointerButton::Primary, true)],
+    );
+    input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+    assert_eq!(app.editor.as_ref().unwrap().revision(), before);
+    input_frame(
+        &ctx,
+        &mut app,
+        vec![pointer_button(end, egui::PointerButton::Primary, false)],
+    );
+    let selection = app.selected.clone().unwrap();
+    let targets = app.object_rotation_targets(Some(&selection));
+    let (angle, _) = app.rotation_state(0, &targets).unwrap();
+    assert!(
+        (angle.to_degrees() - 90.).abs() < 0.01,
+        "angle {angle}, bounds {bounds:?}, right {:?}",
+        app.right_rect
+    );
+    assert!((angle.to_degrees() - angle.to_degrees().round()).abs() < 0.001);
+    input_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::SetValue,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node: node.0,
+                data: Some(egui::accesskit::ActionData::NumericValue(37.)),
+            },
+        )],
+    );
+    let (angle, _) = app.rotation_state(0, &targets).unwrap();
+    assert!((angle.to_degrees() - 37.).abs() < 0.001);
+    let quad = app.rotated_frame(0, &targets).unwrap();
+    let edge = quad[1] - quad[0];
+    assert!((edge.angle().to_degrees() - 37.).abs() < 0.01);
+    let output = input_frame(&ctx, &mut app, vec![]);
+    let origin = sheet_origin(&app);
+    let expected = quad.map(|point| origin + point.to_vec2() * app.zoom);
+    assert!(
+        output.shapes.iter().any(|shape| {
+            if let egui::Shape::Path(path) = &shape.shape {
+                path.closed
+                    && path.points.len() == 4
+                    && path
+                        .points
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| a.distance(b) < 0.1)
+            } else {
+                false
+            }
+        }),
+        "The painted selection frame must follow the image angle"
+    );
+    click_named_control(&ctx, &mut app, "Augmenter la rotation de 1°");
+    assert!((app.rotation_state(0, &targets).unwrap().0.to_degrees() - 38.).abs() < 0.001);
+    click_named_control(&ctx, &mut app, "Diminuer la rotation de 1°");
+    assert!((app.rotation_state(0, &targets).unwrap().0.to_degrees() - 37.).abs() < 0.001);
+    let rotated = app.editor.as_ref().unwrap().bytes.clone();
+    let mut reopened = App::from_context(&ctx, None);
+    reopened.editor = Some(Editor::from_bytes((*rotated).clone()).unwrap());
+    let saved_selection = reopened.selection_for(0, Target::Added(0)).unwrap();
+    let reopened_frame = reopened.image_frame(&ctx, &saved_selection).unwrap();
+    assert!(
+        reopened_frame
+            .iter()
+            .zip(quad)
+            .all(|(a, b)| a.distance(b) < 0.1)
+    );
+    click_named_control(&ctx, &mut app, "Original");
+    let editor = app.editor.as_mut().unwrap();
+    let rect = editor.added(0)[0].rect();
+    assert!(
+        rect.iter()
+            .zip([130., 475., 230., 525.])
+            .all(|(a, b)| (*a - b).abs() < 0.01),
+        "{rect:?}"
+    );
+    editor.undo().unwrap();
+    assert_eq!(editor.bytes, rotated);
+}
+
+#[test]
+fn bottom_right_rotation_handle_rotates_an_image_without_resizing_it() {
+    for tool in [Tool::Select, Tool::Move] {
+        let (ctx, mut app) = setup();
+        app.set_workspace(&ctx, Workspace::Edit);
+        app.set_tool(&ctx, tool);
+        app.fit = Fit::Manual;
+        app.zoom = 0.8;
+        let png = pdfnorris::ocr::encode_png(&[220, 40, 30, 255].repeat(20 * 20), 20, 20).unwrap();
+        app.editor
+            .as_mut()
+            .unwrap()
+            .image_bytes(0, [130., 475., 230., 525.], "test.png", &png, None)
+            .unwrap();
+        app.refresh(0);
+        let editor = app.editor.as_ref().unwrap();
+        let selection = app.selection_for(0, Target::Added(0)).unwrap();
+        let view = selection.view_rect(&editor.info.pages[0]);
+        if tool == Tool::Select {
+            app.marquee.selected = editor.selection_items(0).unwrap().into_iter()
+                .filter(|item| matches!(item.target, pdfnorris::selection::Target::Object(o) if o.kind == ObjectKind::Added)).collect();
+        }
+        app.selected = Some(selection);
+        for _ in 0..3 {
+            input_frame(&ctx, &mut app, vec![]);
+        }
+        let origin = sheet_origin(&app);
+        let center = origin + view.center().to_vec2() * app.zoom;
+        let inset = if tool == Tool::Select { 19. } else { 16. };
+        let grip = origin + view.right_bottom().to_vec2() * app.zoom + Vec2::splat(inset);
+        let direction = grip - center;
+        drag_pointer(
+            &ctx,
+            &mut app,
+            grip,
+            center + Vec2::new(-direction.y, direction.x),
+        );
+        let editor = app.editor.as_ref().unwrap();
+        let image = editor.added(0)[0].rect();
+        assert!(
+            (image[2] - image[0] - 50.).abs() < 0.1,
+            "{tool:?} {image:?}"
+        );
+        assert!(
+            (image[3] - image[1] - 100.).abs() < 0.1,
+            "{tool:?} {image:?}"
+        );
+    }
+}
+
+#[test]
 fn selection_corners_resize_an_image_or_group_and_undo_together() {
     for count in [1, 2] {
         let (ctx, mut app) = setup();
@@ -5436,7 +5671,7 @@ fn edit_objects_are_quiet_until_hover_and_remain_discoverable_and_selectable() {
     );
     assert!(
         selected.shapes.iter().any(|s| matches!(&s.shape,
-            egui::epaint::Shape::Rect(r) if r.stroke.color == icons::ACCENT && r.stroke.width >= 1.3
+            egui::Shape::Path(path) if path.closed && path.points.len() == 4 && path.stroke.width >= 1.3
         )),
         "Selected objects keep a clear outline"
     );

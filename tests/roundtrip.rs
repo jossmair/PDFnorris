@@ -99,6 +99,44 @@ fn moving_an_image_carries_its_mask_but_leaves_the_preceding_decoration() {
 }
 
 #[test]
+fn rotating_an_added_image_twice_preserves_its_source_geometry() {
+    let mut editor = source();
+    editor
+        .image_bytes(0, [180., 300., 245., 370.], "test.png", &png(), None)
+        .unwrap();
+    let target = pdfnorris::selection::Target::Object(pdfcraft_edit::ObjectTarget {
+        kind: pdfcraft_edit::ObjectKind::Added,
+        index: 0,
+    });
+    let image = |e: &Editor| {
+        e.selection_items(0)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.target == target)
+            .unwrap()
+            .rect
+    };
+    let original = image(&editor);
+    let inverse = {
+        let c = std::f64::consts::FRAC_1_SQRT_2;
+        let matrix = pdfcraft_content::Matrix([c, c, -c, c, 200., -10.]);
+        editor.transform_selection(0, &[target], matrix).unwrap();
+        assert_ne!(original, image(&editor));
+        matrix.invert().unwrap()
+    };
+    let mut editor = reopen(&mut editor, "rotation-image.pdf");
+    editor.transform_selection(0, &[target], inverse).unwrap();
+    assert!(
+        image(&editor)
+            .iter()
+            .zip(original)
+            .all(|(a, b)| (*a - b).abs() < 0.02)
+    );
+    editor.undo().unwrap();
+    assert_ne!(original, image(&editor));
+}
+
+#[test]
 fn resizing_a_mixed_group_preserves_native_text_and_image() {
     let mut e = source();
     e.image_bytes(0, [180., 300., 245., 370.], "test.png", &png(), None)

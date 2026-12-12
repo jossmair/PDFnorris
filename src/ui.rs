@@ -194,6 +194,7 @@ enum Fit {
 enum DragMode {
     Move,
     Corner(usize),
+    OrientedCorner(usize, [Pos2; 4]),
     Create,
 }
 // Live bitmap previews duplicate PDF streams and page pixels. Keep large
@@ -274,6 +275,7 @@ pub struct App {
     copied_image_frame: u64,
     drawing: drawing::State,
     marquee: marquee::State,
+    rotation: Option<marquee::Rotation>,
     word_export: Option<export::Job>,
 }
 impl App {
@@ -362,6 +364,7 @@ impl App {
             copied_image_frame: 0,
             drawing: Default::default(),
             marquee: Default::default(),
+            rotation: None,
             word_export: None,
         };
         #[cfg(not(test))]
@@ -941,7 +944,9 @@ impl App {
         self.transform(s, r);
     }
     fn transform(&mut self, s: Selection, view: Rect) {
+        let rotation_targets = s.is_image.then(|| self.object_rotation_targets(Some(&s)));
         let Some(e) = &mut self.editor else { return };
+        let before = e.revision();
         let Some(p) = e.info.pages.get(s.page).cloned() else {
             return;
         };
@@ -977,6 +982,16 @@ impl App {
                     e.move_block(s.page, i, [(b[0] - a[0]) as f64, (b[1] - a[1]) as f64])
                 }
             }
+            Target::Added(i) if s.is_image => {
+                let from = p
+                    .view_rect_to_user([old.left(), old.top(), old.right(), old.bottom()])
+                    .map(f64::from);
+                let target = pdfnorris::selection::Target::Object(pdfcraft_edit::ObjectTarget {
+                    kind: ObjectKind::Added,
+                    index: i,
+                });
+                e.resize_selection(s.page, &[target], from, user)
+            }
             Target::Added(i) => {
                 let rect = [
                     view.left() as f64,
@@ -1005,6 +1020,10 @@ impl App {
         if self.changed(result, s.page) {
             self.inline = None;
             self.selected = self.selection_for(s.page, s.target);
+            if let Some(targets) = rotation_targets {
+                let updated = self.object_rotation_targets(Some(&s));
+                self.follow_rotation(s.page, before, targets, updated, old, view);
+            }
         }
     }
     fn find(&mut self) {

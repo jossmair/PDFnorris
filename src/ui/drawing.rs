@@ -697,41 +697,54 @@ impl App {
                 }
                 return;
             }
+            ui.heading(locale.text("Sélection"));
             ui.label(
                 locale
                     .text("{count} élément(s) sélectionné(s)")
                     .replace("{count}", &selected.len().to_string()),
             );
-            for pair in [
-                [
+            ui.horizontal_wrapped(|ui| {
+                for (icon, label, dx, dy) in [
                     (Icon::Previous, "Gauche", -5., 0.),
+                    (Icon::Up, "Haut", 0., -5.),
+                    (Icon::Down, "Bas", 0., 5.),
                     (Icon::Next, "Droite", 5., 0.),
-                ],
-                [(Icon::Up, "Haut", 0., -5.), (Icon::Down, "Bas", 0., 5.)],
-            ] {
-                ui.horizontal(|ui| {
-                    for (icon, label, dx, dy) in pair {
-                        if icons::small(ui, icon, locale.text(label)).clicked() {
-                            let a = p.view_to_user(0., 0.);
-                            let b = p.view_to_user(dx, dy);
-                            for item in &mut selected {
-                                item.drawing
-                                    .translate([(b[0] - a[0]) as f64, (b[1] - a[1]) as f64]);
-                            }
-                            changed = true;
+                ] {
+                    if icons::small(ui, icon, "")
+                        .on_hover_text(locale.text(label))
+                        .clicked()
+                    {
+                        let a = p.view_to_user(0., 0.);
+                        let b = p.view_to_user(dx, dy);
+                        for item in &mut selected {
+                            item.drawing
+                                .translate([(b[0] - a[0]) as f64, (b[1] - a[1]) as f64]);
                         }
+                        changed = true;
                     }
-                });
-            }
-            if ui
-                .button(if self.drawing.linked_text {
+                }
+            });
+            if icons::small(
+                ui,
+                Icon::Delete,
+                if self.drawing.linked_text {
                     locale.text("Supprimer le tableau")
                 } else {
                     locale.text("Supprimer la sélection")
-                })
-                .clicked()
+                },
+            )
+            .clicked()
             {
                 self.delete_selected_drawings();
+                return;
+            }
+            ui.separator();
+            let targets = self.drawing_rotation_targets();
+            let current = self
+                .rotation_state(self.drawing.page, &targets)
+                .map_or(0., |state| state.0);
+            if let Some(angle) = marquee::rotation_row(ui, locale, current) {
+                self.rotate_drawings(&p, angle);
                 return;
             }
         }
@@ -754,6 +767,64 @@ impl App {
             self.commit_drawings(selected);
         }
     }
+    fn drawing_rotation_targets(&self) -> marquee::RotationTargets {
+        marquee::RotationTargets::Drawings(
+            self.drawing
+                .selected
+                .iter()
+                .map(|item| item.target)
+                .collect(),
+        )
+    }
+
+    fn rotate_drawings(&mut self, p: &PageInfo, angle: f32) {
+        if angle.abs() < 0.002 {
+            return;
+        }
+        if self.drawing.linked_text {
+            self.message = Some(
+                self.locale
+                    .text("Sélectionnez aussi le texte du tableau pour le faire pivoter.")
+                    .into(),
+            );
+            return;
+        }
+        let mut selected = self.drawing.selected.clone();
+        let group = selected
+            .iter()
+            .fold(Rect::NOTHING, |r, i| r.union(bounds(&i.drawing, p)));
+        if !group.is_finite() {
+            return;
+        }
+        let page = self.drawing.page;
+        let targets = self.drawing_rotation_targets();
+        let (current, center) = self
+            .rotation_state(page, &targets)
+            .unwrap_or((0., group.center()));
+        let before = self.editor.as_ref().map(Editor::revision);
+        let original_frame = self
+            .rotated_frame(page, &targets)
+            .map(|frame| {
+                let inverse = egui::emath::Rot2::from_angle(-current);
+                marquee::quad_bounds(frame.map(|point| center + inverse * (point - center)))
+            })
+            .unwrap_or(group);
+        let matrix = marquee::rotation_matrix(p, center, angle);
+        for item in &mut selected {
+            item.drawing.transform(matrix);
+        }
+        self.commit_drawings(selected);
+        if self.editor.as_ref().map(Editor::revision) != before {
+            self.remember_rotation(
+                page,
+                self.drawing_rotation_targets(),
+                current + angle,
+                center,
+                original_frame,
+            );
+        }
+    }
+
     fn commit_drawings(&mut self, items: Vec<Item>) {
         if !self.permit() {
             return;
@@ -874,6 +945,38 @@ impl App {
                     egui::CursorIcon::Default
                 }
             });
+        }
+        if self.drawing.page == page && self.drawing.mode.is_none() && self.drawing.drag.is_none() {
+            let group = self
+                .drawing
+                .selected
+                .iter()
+                .fold(Rect::NOTHING, |r, i| r.union(bounds(&i.drawing, p)));
+            if group.is_finite() {
+                let outline = Rect::from_min_max(
+                    rect.min + group.min.to_vec2() * zoom,
+                    rect.min + group.max.to_vec2() * zoom,
+                );
+                let handles = self
+                    .rotated_frame(page, &self.drawing_rotation_targets())
+                    .map_or_else(
+                        || marquee::corners(outline),
+                        |quad| quad.map(|point| rect.min + point.to_vec2() * zoom),
+                    );
+                let (active, angle) = marquee::rotation_handle(
+                    ui,
+                    egui::Id::new(("drawing-rotation", page)),
+                    handles,
+                    self.locale,
+                );
+                if let Some(angle) = angle {
+                    self.rotate_drawings(p, angle);
+                    return;
+                }
+                if active {
+                    return;
+                }
+            }
         }
         if response.clicked() && self.drawing.drag.is_none() {
             if let Some(pos) = response.interact_pointer_pos() {
@@ -1169,12 +1272,14 @@ impl App {
                     rect.min + r.max.to_vec2() * self.zoom,
                 )
                 .expand(3.);
-                ui.painter().rect_stroke(
-                    r,
-                    2.,
-                    Stroke::new(1., icons::ACCENT),
-                    StrokeKind::Outside,
-                );
+                let frame = self
+                    .rotated_frame(page, &self.drawing_rotation_targets())
+                    .filter(|_| self.drawing.drag.is_none())
+                    .map_or_else(
+                        || marquee::corners(r),
+                        |quad| quad.map(|point| rect.min + point.to_vec2() * zoom),
+                    );
+                marquee::quad_stroke(ui, frame, 1.);
                 let handles = if drawings.len() == 1 && drawings[0].kind == Kind::Line {
                     drawings[0]
                         .view_points(p)
@@ -1182,7 +1287,7 @@ impl App {
                         .map(|a| rect.min + Vec2::new(a[0], a[1]) * self.zoom)
                         .collect::<Vec<_>>()
                 } else {
-                    vec![r.left_top(), r.right_bottom()]
+                    vec![frame[0], frame[2]]
                 };
                 for point in handles {
                     ui.painter().circle_filled(point, 4., Color32::WHITE);

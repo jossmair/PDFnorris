@@ -41,6 +41,9 @@ pub enum Icon {
     Maximize,
     RotateLeft,
     RotateRight,
+    RotationMinus,
+    RotationPlus,
+    RotationOriginal,
     Bold,
     AlignLeft,
     AlignCenter,
@@ -105,6 +108,9 @@ impl Icon {
             Self::Maximize => "Agrandir la fenêtre",
             Self::RotateLeft => "Tourner à gauche",
             Self::RotateRight => "Tourner à droite",
+            Self::RotationMinus => "Diminuer la rotation de 1°",
+            Self::RotationPlus => "Augmenter la rotation de 1°",
+            Self::RotationOriginal => "Original",
             Self::Bold => "Gras",
             Self::AlignLeft => "Aligner à gauche",
             Self::AlignCenter => "Centrer",
@@ -205,6 +211,9 @@ impl Icon {
             Self::Maximize => egui::include_image!("../assets/icons/maximize.svg"),
             Self::RotateLeft => egui::include_image!("../assets/icons/rotateleft.svg"),
             Self::RotateRight => egui::include_image!("../assets/icons/rotateright.svg"),
+            Self::RotationMinus => egui::include_image!("../assets/icons/rotation-minus.svg"),
+            Self::RotationPlus => egui::include_image!("../assets/icons/rotation-plus.svg"),
+            Self::RotationOriginal => egui::include_image!("../assets/icons/rotation-original.svg"),
             Self::Bold => egui::include_image!("../assets/icons/bold.svg"),
             Self::AlignLeft => egui::include_image!("../assets/icons/alignleft.svg"),
             Self::AlignCenter => egui::include_image!("../assets/icons/aligncenter.svg"),
@@ -226,6 +235,61 @@ impl Icon {
         }
     }
 }
+/// Resolve the final cursor request to an OS cursor. Use display DPI rather
+/// than application or PDF zoom so the hand stays the same physical size.
+pub fn apply_hand_cursor(ctx: &egui::Context) {
+    use std::sync::OnceLock;
+    const SIZES: [u16; 7] = [20, 25, 30, 40, 50, 60, 80];
+    static CURSORS: [[OnceLock<Option<egui::CustomCursorImage>>; 7]; 2] =
+        [const { [const { OnceLock::new() }; 7] }; 2];
+
+    let held = match ctx.output_mut(|output| output.cursor_icon) {
+        egui::CursorIcon::Grab => false,
+        egui::CursorIcon::Grabbing => true,
+        _ => {
+            ctx.set_cursor_image(None);
+            return;
+        }
+    };
+    let wanted = 20. * ctx.native_pixels_per_point().unwrap_or(1.);
+    let index = SIZES
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            (f32::from(**a) - wanted)
+                .abs()
+                .total_cmp(&(f32::from(**b) - wanted).abs())
+        })
+        .map_or(0, |(index, _)| index);
+    let cursor = CURSORS[usize::from(held)][index].get_or_init(|| {
+        let size = SIZES[index];
+        let svg = if held {
+            include_bytes!("../assets/icons/cursor-hand-closed.svg").as_slice()
+        } else {
+            include_bytes!("../assets/icons/cursor-hand-open.svg").as_slice()
+        };
+        let raster = egui_extras::image::load_svg_bytes_with_size(
+            svg,
+            egui::SizeHint::Width(u32::from(size)),
+            &Default::default(),
+        )
+        .ok()?;
+        let rgba = raster
+            .pixels
+            .iter()
+            .flat_map(Color32::to_srgba_unmultiplied)
+            .collect();
+        let scale = f32::from(size) / 20.;
+        Some(egui::CustomCursorImage {
+            rgba,
+            size: [size; 2],
+            // A stable point through the fingers prevents a jump when grabbing.
+            hotspot: [(10. * scale).round() as u16, (7. * scale).round() as u16],
+        })
+    });
+    ctx.set_cursor_image(cursor.clone());
+}
+
 pub fn draw(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
     let image = egui::Image::new(icon.source()).fit_to_exact_size(r.size());
     if let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(p.ctx(), r.size()) {
@@ -416,6 +480,9 @@ mod tests {
             Icon::Maximize,
             Icon::RotateLeft,
             Icon::RotateRight,
+            Icon::RotationMinus,
+            Icon::RotationPlus,
+            Icon::RotationOriginal,
             Icon::Bold,
             Icon::AlignLeft,
             Icon::AlignCenter,

@@ -499,8 +499,10 @@ impl App {
         let selection_panel = self.tool == Tool::Draw
             || self.image_crop.is_some()
             || !self.drawing.selected.is_empty()
+            || !self.marquee.selected.is_empty()
             || self.selected.as_ref().is_some_and(|s| {
                 matches!(s.target, Target::Highlight(_) | Target::Comment(_))
+                    || (s.is_image && self.workspace == Workspace::Edit && self.tool != Tool::Hand)
                     || (self.workspace == Workspace::Edit
                         && !matches!(self.tool, Tool::Select | Tool::Move | Tool::Hand))
             });
@@ -548,6 +550,7 @@ impl App {
             .show(root, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt(("properties-scroll", self.active_document))
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if icons::button(
                             ui,
@@ -612,6 +615,19 @@ impl App {
                             self.comments_panel(ui);
                             return;
                         }
+                        if self.selected.as_ref().is_none_or(|s| !s.is_image)
+                            && !self.marquee.selected.is_empty()
+                        {
+                            ui.heading(locale.text("Sélection"));
+                            ui.label(
+                                locale
+                                    .text("{count} élément(s) sélectionné(s)")
+                                    .replace("{count}", &self.marquee.selected.len().to_string()),
+                            );
+                            ui.add_space(8.);
+                            self.object_rotation_panel(ui, self.marquee.page, None);
+                            return;
+                        }
                         let Some(s) = self
                             .inline
                             .as_ref()
@@ -630,7 +646,7 @@ impl App {
                                 locale.text("Texte")
                             };
                             ui.horizontal(|ui| {
-                                ui.strong(title);
+                                ui.heading(title);
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -647,48 +663,68 @@ impl App {
                             ui.add_space(12.);
                         }
                         if s.is_image {
-                            ui.checkbox(
-                                &mut self.lock_aspect,
-                                locale.text("Conserver les proportions"),
-                            );
-                            if let Some(p) =
-                                self.editor.as_ref().and_then(|e| e.info.pages.get(s.page))
-                            {
-                                let rect = s.view_rect(p);
-                                let mut width = rect.width();
-                                let mut height = rect.height();
-                                ui.label(locale.text("Dimensions"));
-                                let wc = ui
-                                    .add(
-                                        egui::DragValue::new(&mut width)
-                                            .range(8.0..=10000.)
-                                            .prefix(locale.text("L : "))
-                                            .suffix(" pt"),
-                                    )
-                                    .changed();
-                                let hc = ui
-                                    .add(
-                                        egui::DragValue::new(&mut height)
-                                            .range(8.0..=10000.)
-                                            .prefix(locale.text("H : "))
-                                            .suffix(" pt"),
-                                    )
-                                    .changed();
-                                if wc || hc {
-                                    if self.lock_aspect {
-                                        if wc {
-                                            height = width * rect.height() / rect.width().max(1.);
-                                        } else {
-                                            width = height * rect.width() / rect.height().max(1.);
+                            egui::Frame::new()
+                                .fill(Color32::WHITE)
+                                .stroke(Stroke::new(1., Color32::from_rgb(222, 230, 240)))
+                                .corner_radius(10.)
+                                .inner_margin(10.)
+                                .show(ui, |ui| {
+                                    ui.strong(locale.text("Dimensions"));
+                                    if let Some(p) =
+                                        self.editor.as_ref().and_then(|e| e.info.pages.get(s.page))
+                                    {
+                                        let rect = s.view_rect(p);
+                                        let mut width = rect.width();
+                                        let mut height = rect.height();
+                                        let (wc, hc) = ui
+                                            .horizontal_wrapped(|ui| {
+                                                let wc = ui
+                                                    .add(
+                                                        egui::DragValue::new(&mut width)
+                                                            .range(8.0..=10000.)
+                                                            .prefix(locale.text("L : "))
+                                                            .suffix(" pt"),
+                                                    )
+                                                    .changed();
+                                                let hc = ui
+                                                    .add(
+                                                        egui::DragValue::new(&mut height)
+                                                            .range(8.0..=10000.)
+                                                            .prefix(locale.text("H : "))
+                                                            .suffix(" pt"),
+                                                    )
+                                                    .changed();
+                                                (wc, hc)
+                                            })
+                                            .inner;
+                                        if wc || hc {
+                                            if self.lock_aspect {
+                                                if wc {
+                                                    height = width * rect.height()
+                                                        / rect.width().max(1.);
+                                                } else {
+                                                    width = height * rect.width()
+                                                        / rect.height().max(1.);
+                                                }
+                                            }
+                                            self.transform(
+                                                s.clone(),
+                                                Rect::from_min_size(
+                                                    rect.min,
+                                                    Vec2::new(width, height),
+                                                ),
+                                            );
                                         }
                                     }
-                                    self.transform(
-                                        s.clone(),
-                                        Rect::from_min_size(rect.min, Vec2::new(width, height)),
+                                    ui.checkbox(
+                                        &mut self.lock_aspect,
+                                        locale.text("Conserver les proportions"),
                                     );
-                                }
-                            }
-                            ui.add_space(12.);
+                                });
+                            ui.add_space(8.);
+                            let single = self.marquee.selected.is_empty().then(|| s.clone());
+                            self.object_rotation_panel(ui, s.page, single);
+                            ui.separator();
                             if self.workspace == Workspace::Edit && self.tool == Tool::Edit {
                                 if icons::small(
                                     ui,
@@ -1013,6 +1049,7 @@ impl App {
                         });
                 });
         }
+        icons::apply_hand_cursor(&ctx);
         let name = self
             .editor
             .as_ref()

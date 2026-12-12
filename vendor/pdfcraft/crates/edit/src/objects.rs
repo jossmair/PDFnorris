@@ -137,14 +137,7 @@ pub fn resize_objects(doc: &mut Document, page: usize, targets: &[ObjectTarget],
     if targets.is_empty() {
         return Ok(());
     }
-    let [sx, b, c, sy, _, _] = transform.0;
-    if targets.len() > MAX_MOVE_OBJECTS
-        || sx <= 0.0
-        || sy <= 0.0
-        || b != 0.0
-        || c != 0.0
-        || !transform.0.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE)
-    {
+    if targets.len() > MAX_MOVE_OBJECTS || transform.invert().is_none() || !transform.0.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE) {
         return Err(EditError::Invalid("invalid group resize".into()));
     }
     let inventory: BTreeMap<_, _> = editable_objects(doc, page)?.into_iter().map(|o| (o.target, o)).collect();
@@ -237,9 +230,30 @@ fn added_geometry(doc: &Document, page: usize) -> Result<(Pieces, Vec<AddedGeome
                 {
                     return Err(EditError::Invalid("an added item has invalid geometry".into()));
                 }
+                let rect = origin.then(&outside).bbox(local_rect);
+                let source_rect = match params.get(b"GeometryRect") {
+                    Some(raw) => doc
+                        .resolve(raw)
+                        .as_array()
+                        .and_then(|values| {
+                            let numbers = values.iter().map(Object::as_f64).collect::<Option<Vec<_>>>()?;
+                            <[f64; 4]>::try_from(numbers).ok().filter(|r| valid_rect(*r))
+                        })
+                        .ok_or_else(|| EditError::Invalid("invalid original geometry".into()))?,
+                    None => current.then(&outside).invert().ok_or_else(|| EditError::Invalid("invalid added placement".into()))?.bbox(rect),
+                };
                 geometry.insert(
                     stream,
-                    AddedGeometry { rect: origin.then(&outside).bbox(local_rect), local_rect, origin, outside, current, stream, op: index, params },
+                    AddedGeometry {
+                        rect: current.then(&outside).bbox(source_rect),
+                        local_rect: source_rect,
+                        origin,
+                        outside,
+                        current,
+                        stream,
+                        op: index,
+                        params,
+                    },
                 );
             }
         }
@@ -285,12 +299,14 @@ fn transform_added(doc: &mut Document, page: usize, indexes: &[usize], transform
                 .ok_or_else(|| EditError::Invalid("a selected added item has no area".into()))
         };
         let current = g.current.then(&local(g.outside)?);
-        let rect = local(g.origin.then(&g.outside))?.bbox(g.local_rect);
+        let destination = current.then(&g.outside).bbox(g.local_rect);
+        let rect = g.origin.then(&g.outside).invert().ok_or_else(|| EditError::Invalid("invalid original placement".into()))?.bbox(destination);
         if !valid_rect(rect) || !current.0.iter().all(|v| v.is_finite() && v.abs() <= 1e12) {
             return Err(EditError::Invalid("the added item move is too large".into()));
         }
         let mut params = g.params.clone();
         params.set(b"MoveOrigin".to_vec(), Object::Array(g.origin.0.map(Object::Real).to_vec()));
+        params.set(b"GeometryRect".to_vec(), Object::Array(g.local_rect.map(Object::Real).to_vec()));
         params.set(b"Rect".to_vec(), Object::Array(rect.map(Object::Real).to_vec()));
         parameters.push((g.stream, params));
         replacements.insert(g.op, Op::new("cm", current.0.map(Object::Real).to_vec()));

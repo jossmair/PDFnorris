@@ -756,12 +756,20 @@ impl Editor {
         to: [f64; 4],
     ) -> Result<()> {
         let transform = Matrix(pdfcraft_edit::rect_to_rect(from, to));
-        let [sx, _, _, sy, _, _] = transform.0;
+        self.transform_selection(page, targets, transform)
+    }
+
+    pub fn transform_selection(
+        &mut self,
+        page: usize,
+        targets: &[Target],
+        transform: Matrix,
+    ) -> Result<()> {
+        let [a, b, c, d, _, _] = transform.0;
         if targets.is_empty()
             || targets.len() > 1000
             || !transform.0.iter().all(|v| v.is_finite() && v.abs() < 1e7)
-            || sx <= 0.
-            || sy <= 0.
+            || transform.invert().is_none()
         {
             return Err("Redimensionnement invalide.".into());
         }
@@ -774,7 +782,7 @@ impl Editor {
             }
             match *target {
                 Target::Paint(index) => {
-                    if (sx - sy).abs() > 1e-4 {
+                    if (a.hypot(b) - c.hypot(d)).abs() > 1e-4 || (a * c + b * d).abs() > 1e-4 {
                         return Err("Les tracés doivent conserver leurs proportions.".into());
                     }
                     paints.insert(index);

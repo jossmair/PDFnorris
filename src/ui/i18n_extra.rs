@@ -1,5 +1,13 @@
 pub(super) fn southern_and_german(french: &str) -> Option<(&'static str, &'static str)> {
     Some(match french {
+        "Sélection" => ("Selezione", "Auswahl"),
+        "Tourner à gauche" => ("Ruota a sinistra", "Nach links drehen"),
+        "Tourner à droite" => ("Ruota a destra", "Nach rechts drehen"),
+        "Diminuer la rotation de 1°" => ("Riduci la rotazione di 1°", "Drehung um 1° verringern"),
+        "Augmenter la rotation de 1°" => ("Aumenta la rotazione di 1°", "Drehung um 1° erhöhen"),
+        "Angle de rotation" => ("Angolo di rotazione", "Drehwinkel"),
+        "Original" => ("Originale", "Original"),
+        "Rotation" => ("Rotazione", "Drehung"),
         "Paramètres" => ("Impostazioni", "Einstellungen"),
         "Langue de l’interface" => ("Lingua dell’interfaccia", "Sprache der Benutzeroberfläche"),
         "La langue n’a pas pu être mémorisée." => (

@@ -193,12 +193,13 @@ impl Drawing {
         self.a[0] += delta[0];
         self.a[1] += delta[1];
     }
-    pub(crate) fn transform(&mut self, matrix: pdfcraft_content::Matrix) {
-        let [sx, _, _, sy, x, y] = matrix.0;
-        self.a = [self.a[0] * sx + x, self.a[1] * sy + y];
-        self.u = [self.u[0] * sx, self.u[1] * sy];
-        self.v = [self.v[0] * sx, self.v[1] * sy];
-        self.width *= sx;
+    pub fn transform(&mut self, matrix: pdfcraft_content::Matrix) {
+        let [a, b, c, d, _, _] = matrix.0;
+        self.a = matrix.apply(self.a[0], self.a[1]).into();
+        let vector = |[x, y]: [f64; 2]| [a * x + c * y, b * x + d * y];
+        self.u = vector(self.u);
+        self.v = vector(self.v);
+        self.width *= a.hypot(b);
     }
     pub fn with_style(mut self, style: StrokeStyle) -> Self {
         self.style = style;

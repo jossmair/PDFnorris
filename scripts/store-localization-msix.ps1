@@ -37,6 +37,8 @@ foreach ($capture in $evidence.captures) {
 $sdk = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/makeappx.exe" |
     Sort-Object FullName -Descending | Select-Object -First 1
 if (-not $sdk) { throw 'Cannot find MakeAppx in the installed Windows SDK.' }
+$makePri = Join-Path $sdk.DirectoryName 'makepri.exe'
+if (-not (Test-Path -LiteralPath $makePri)) { throw 'Cannot find MakePri in the installed Windows SDK.' }
 Add-Type -AssemblyName System.Drawing, System.IO.Compression.FileSystem
 $root = Split-Path -Parent $PSScriptRoot
 $license = Join-Path $root 'licenses/LICENCES.txt'
@@ -52,16 +54,24 @@ try {
     Copy-Item -LiteralPath $license -Destination (Join-Path $stage 'App/LICENCES.txt')
     $image = [System.Drawing.Image]::FromFile((Join-Path $root 'assets/pdfnorris.png'))
     try {
-        foreach ($size in 44, 50, 150) {
+        $logos = [ordered]@{'Logo44'=44; 'Logo50'=50; 'Logo150'=150;
+            'Logo44.scale-200'=88; 'Logo44.scale-400'=176;
+            'Logo150.scale-200'=300; 'Logo150.scale-400'=600}
+        foreach ($size in 16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256) {
+            $logos["Logo44.targetsize-${size}_altform-unplated"] = $size
+        }
+        foreach ($name in $logos.Keys) {
+            $size = $logos[$name]
             $thumbnail = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
             $graphics = [System.Drawing.Graphics]::FromImage($thumbnail)
             try {
+                $graphics.Clear([System.Drawing.Color]::Transparent)
                 $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
                 $scale = [Math]::Min($size / $image.Width, $size / $image.Height)
                 $width = [int]($scale * $image.Width)
                 $height = [int]($scale * $image.Height)
                 $graphics.DrawImage($image, [int](($size - $width) / 2), [int](($size - $height) / 2), $width, $height)
-                $thumbnail.Save((Join-Path $stage "StoreAssets/Logo$size.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+                $thumbnail.Save((Join-Path $stage "StoreAssets/$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
             } finally { $graphics.Dispose(); $thumbnail.Dispose() }
         }
     } finally { $image.Dispose() }
@@ -84,6 +94,17 @@ try {
 </Package>
 "@
     [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, $utf8)
+    $priConfig = Join-Path $stage 'priconfig.xml'
+    & $makePri createconfig /cf $priConfig /dq fr-FR
+    if ($LASTEXITCODE) { throw "MakePri createconfig failed ($LASTEXITCODE)." }
+    # This is a standalone MSIX, so keep all display scales in its main resource index.
+    [xml]$priSettings = Get-Content -LiteralPath $priConfig -Raw
+    $packaging = $priSettings.SelectSingleNode('/resources/packaging')
+    if ($packaging) { [void]$packaging.ParentNode.RemoveChild($packaging) }
+    $priSettings.Save($priConfig)
+    & $makePri new /pr $stage /cf $priConfig /of (Join-Path $stage 'resources.pri')
+    if ($LASTEXITCODE) { throw "MakePri indexing failed ($LASTEXITCODE)." }
+    [IO.File]::Delete($priConfig)
     & $sdk.FullName pack /d $stage /p $stagedResult /h SHA256 /no
     if ($LASTEXITCODE) { throw "MakeAppx failed ($LASTEXITCODE)." }
 
@@ -99,6 +120,11 @@ try {
             throw 'Unexpected store identity or languages in the actual MSIX manifest.'
         }
         $appEntry = $zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'App/PDFnorris.exe' }
+        foreach ($asset in @('resources.pri') + @($logos.Keys | ForEach-Object { "StoreAssets/$_.png" })) {
+            if (-not ($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq $asset })) {
+                throw "Missing indexed visual asset: $asset"
+            }
+        }
         $licenseEntry = $zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'App/LICENCES.txt' }
         if (-not $appEntry -or -not $licenseEntry) { throw 'Missing release executable or license inventory in the MSIX.' }
         $stream = $appEntry.Open()

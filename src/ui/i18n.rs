@@ -180,6 +180,14 @@ impl Locale {
             "Appliquer cette position" => ("Apply this position", "Aplicar esta posición"),
             "Dupliquer" => ("Duplicate", "Duplicar"),
             "Supprimer" => ("Delete", "Eliminar"),
+            "Sélection" => ("Selection", "Selección"),
+            "Diminuer la rotation de 1°" => ("Decrease rotation by 1°", "Reducir la rotación 1°"),
+            "Augmenter la rotation de 1°" => {
+                ("Increase rotation by 1°", "Aumentar la rotación 1°")
+            }
+            "Angle de rotation" => ("Rotation angle", "Ángulo de rotación"),
+            "Original" => ("Original", "Original"),
+            "Rotation" => ("Rotation", "Rotación"),
             "Tourner à gauche" => ("Rotate left", "Girar a la izquierda"),
             "Tourner à droite" => ("Rotate right", "Girar a la derecha"),
             "Extraire vers un nouveau PDF" => ("Extract to a new PDF", "Extraer a un PDF nuevo"),
