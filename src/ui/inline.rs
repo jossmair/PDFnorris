@@ -20,7 +20,7 @@ pub struct Inline {
     pub screen: Rect,
     pub reflow: bool,
     pub(super) initial_pointer: Option<Vec2>,
-    pub(super) legacy_grouping: bool,
+    pub(super) grouping_revision: u8,
 }
 impl Inline {
     fn turned_angle(&self) -> Option<f32> {
@@ -110,9 +110,59 @@ impl Inline {
             screen: Rect::NOTHING,
             reflow: false,
             initial_pointer: None,
-            legacy_grouping: editor.legacy_text_grouping(),
+            grouping_revision: editor.text_grouping_revision(),
         })
     }
+    /// Only for an empty frame drawn by the text tool. A nearby line must be
+    /// in the same column, visible, horizontal and usable as ordinary text.
+    pub(super) fn match_nearby_text(&mut self, editor: &pdfnorris::document::Editor) {
+        let s = &mut self.selection;
+        if s.target != Target::New
+            || !s.draft.is_empty()
+            || self.view.rotation != 0
+            || s.typing != Default::default()
+        {
+            return;
+        }
+        let [left, _, _, top] = s.data(&self.view).rect;
+        let Ok(blocks) = editor.blocks(s.page) else {
+            return;
+        };
+        let nearest = blocks
+            .iter()
+            .filter(|b| !b.invisible && b.rotation.abs() < 0.1)
+            .flat_map(|b| &b.lines)
+            .filter_map(|i| self.lines.get(*i))
+            .filter(|l| {
+                l.decodable
+                    && (5.0..=48.).contains(&l.size)
+                    && l.text.chars().filter(|c| c.is_alphabetic()).take(3).count() == 3
+                    && l.color.iter().any(|c| *c < 0.8)
+                    && left >= l.rect[0] - l.size
+                    && left <= l.rect[2] + l.size
+                    && (l.rect[3] - top).abs() <= 2.5 * l.size
+            })
+            .min_by(|a, b| (a.rect[3] - top).abs().total_cmp(&(b.rect[3] - top).abs()));
+        let Some(line) = nearest else { return };
+        s.original_size = line.size;
+        s.size = line.size;
+        s.color = line.color.map(|v| v as f32);
+        s.original_color = s.color;
+        s.original_bold = line.bold;
+        s.bold = line.bold;
+        s.italic = line.italic;
+        s.font_name = line.base_font.rsplit('+').next().unwrap_or_default().into();
+        s.typing = pdfnorris::rich::Format {
+            resource: Some(line.font.clone()),
+            font_name: Some(s.font_name.clone()),
+            size: Some(line.size),
+            color: Some(line.color),
+            bold: Some(line.bold),
+            italic: Some(line.italic),
+            ..Default::default()
+        };
+    }
+
     pub fn changed(&self) -> bool {
         self.selection.draft != self.original
             || self.selection.style_changed()
@@ -150,7 +200,57 @@ impl Inline {
         (self.turned_angle().is_none() && self.fonts_ready(ui.ctx()))
             .then(|| self.layout_ready(ui, text, zoom, width))
     }
+    /// Reflow only a source line which grew into an existing continuation.
+    /// Substituting a single ASCII space keeps every caret and style byte offset.
+    pub(super) fn flowing_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        use std::borrow::Cow;
+        let Some(block) = &self.source else {
+            return Cow::Borrowed(text);
+        };
+        if text == self.original
+            || self.reflow
+            || block.rows.len() < 2
+            || block.rotation.abs() > 0.1
+            || self.original != block.editor_text
+            || text.split('\n').count() != block.rows.len()
+        {
+            return Cow::Borrowed(text);
+        }
+        let mut result = Cow::Borrowed(text);
+        let mut offset = 0;
+        let mut edited = text.split('\n').peekable();
+        for (pair, old) in block.rows.windows(2).zip(self.original.split('\n')) {
+            let Some(current) = edited.next() else { break };
+            offset += current.len() + 1;
+            let ([a], [b]) = (pair[0].as_slice(), pair[1].as_slice()) else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (self.lines.get(*a), self.lines.get(*b)) else {
+                continue;
+            };
+            let Some(next) = edited.peek() else { break };
+            let gap = a.baseline()[1] - b.baseline()[1];
+            if current.chars().count() > old.chars().count()
+                && old.split_whitespace().count() >= 4
+                && current.ends_with(|c: char| c.is_alphabetic())
+                && next.starts_with(char::is_lowercase)
+                && *next == b.text
+                && old == a.text
+                && a.font == b.font
+                && (a.size - b.size).abs() < 0.01
+                && (a.rect[0] - b.rect[0]).abs() < 1.
+                && (a.rect[2] - block.rect[2]).abs() < a.size * 2.
+                && gap > 0.
+                && gap < 1.6 * a.size
+            {
+                result.to_mut().replace_range(offset - 1..offset, " ");
+            }
+        }
+        result
+    }
     fn layout_ready(&self, ui: &egui::Ui, text: &str, zoom: f32, width: f32) -> Arc<egui::Galley> {
+        let flowing = self.flowing_text(text);
+        let text = flowing.as_ref();
         let s = &self.selection;
         if self.turned_angle().is_some()
             || self.reflow
@@ -230,7 +330,7 @@ impl Inline {
                                 line.color
                             }),
                             extra_letter_spacing: spacing,
-                            italics: line.italic,
+                            italics: line.italic && !self.fonts.contains_key(&line.font),
                             ..Default::default()
                         },
                     );
@@ -281,7 +381,13 @@ impl Inline {
             .windows(2)
             .map(|r| (r[0].0 - r[1].0).abs())
             .rfind(|v| *v > 0.0)
-            .unwrap_or(block.size * 1.2);
+            .unwrap_or_else(|| {
+                block
+                    .lines
+                    .first()
+                    .and_then(|index| self.lines.get(*index))
+                    .map_or(block.size * 1.2, TextLine::wrap_leading)
+            });
         let unit =
             self.view.height as f64 / (self.view.crop[3] - self.view.crop[1]).max(0.001) as f64;
         let scale = zoom * unit as f32;
@@ -494,11 +600,27 @@ impl Inline {
             let mut next = first;
             let mut bounds = Rect::NOTHING;
             let mut meshes = Rect::NOTHING;
-            for row in &mut g.rows {
+            let anchored = self.source.as_ref().filter(|b| {
+                !self.reflow
+                    && self.view.rotation == 0
+                    && b.rotation.abs() < 0.1
+                    && b.rows.len() == g.rows.len()
+                    && b.rows.len() > 1
+                    && !text.contains("\n\n")
+                    && s.rich
+                        .iter()
+                        .all(|span| span.format.size.is_none() && span.format.script.is_none())
+            });
+            for (index, row) in g.rows.iter_mut().enumerate() {
                 if let Some(spacing) = s.line_spacing {
                     row.pos.y += next - baseline(row);
                     let size = s.size as f32 * zoom * unit;
                     next += spacing as f32 * size;
+                } else if let Some(block) = anchored
+                    && let Some(source) = block.rows[index].first().and_then(|i| self.lines.get(*i))
+                {
+                    row.pos.y +=
+                        (block.rect[3] - source.baseline()[1]) as f32 * zoom * unit - baseline(row);
                 }
                 row.pos.x = match s.align.unwrap_or(pdfcraft_edit::Align::Left) {
                     pdfcraft_edit::Align::Center if width.is_finite() => {
@@ -685,10 +807,6 @@ impl Inline {
             .frame(egui::Frame::NONE)
             .desired_width(width)
             .desired_rows(1)
-            .return_key(egui::KeyboardShortcut::new(
-                egui::Modifiers::SHIFT,
-                egui::Key::Enter,
-            ))
             .layouter(&mut layouter)
             .show(&mut child);
         if self.focus {

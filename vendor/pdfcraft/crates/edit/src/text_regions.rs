@@ -28,14 +28,14 @@ fn frame_row_rect(row: &[usize], lines: &[TextLine]) -> Option<[f64; 4]> {
 }
 
 pub(super) fn group_blocks(doc: &Document, lines: &[TextLine]) -> Vec<TextBlock> {
-    let legacy = doc.root().is_some_and(|root| doc.get(root).as_dict().is_some_and(|d| d.get(b"PNLegacyTextGrouping") == Some(&Object::Bool(true))));
-    group_layout(lines, true, !legacy)
+    let revision = grouping_revision(doc);
+    group_layout(lines, true, revision >= 1, revision >= 2)
 }
 
 /// Exporters currently represent a block with one style. Keep their style boundaries until
 /// they support rich runs, while edit selection may encompass the complete visual region.
 pub(super) fn group_reading_blocks(lines: &[TextLine]) -> Vec<TextBlock> {
-    group_layout(lines, false, false)
+    group_layout(lines, false, false, false)
 }
 
 /// Text-space units → user space along the baseline. It is the vertical scale ([`Origin::k`])
@@ -61,7 +61,7 @@ fn same_style(a: &TextLine, b: &TextLine) -> bool {
         && (a.size - b.size).abs() < 0.01
 }
 
-fn group_layout(lines: &[TextLine], mixed: bool, rejoin_native: bool) -> Vec<TextBlock> {
+fn group_layout(lines: &[TextLine], mixed: bool, rejoin_native: bool, separate_sections: bool) -> Vec<TextBlock> {
     // Tagged paragraphs keep superscript/subscript runs on their logical baseline.
     // Ts changes the glyph position, not the paragraph row that owns the run.
     let baseline = |line: &TextLine| line.frame_origin().1 - if line.scope.is_some() { line.origin.state.rise * line.origin.k } else { 0.0 };
@@ -115,8 +115,21 @@ fn group_layout(lines: &[TextLine], mixed: bool, rejoin_native: bool) -> Vec<Tex
             let tol = prev.size.max(first.size).max(1.0);
             let aligned =
                 (pr[0] - frame[0]).abs() < tol || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol || (pr[2] - frame[2]).abs() < tol;
+            // A well-separated heading starts a section. Keep its following instructions
+            // together, but don't reflow the next section when an answer grows.
+            let section_break = separate_sections
+                && !prev.editor_paragraph
+                && !first.editor_paragraph
+                && !prev.bold
+                && ((first.bold && gap >= tol * 1.65)
+                    || (gap >= tol * 2.0
+                        && prev_row.len() == 1
+                        && row.len() == 1
+                        && prev.text.split_whitespace().count() >= 2
+                        && first.text.split_whitespace().count() >= 2));
             // OCR lines stay apart: the scan fixes where each one is, so they never rewrap together.
             (!mixed || !(invisible(prev) || invisible(first)))
+                && !section_break
                 && (mixed || same_style(prev, first))
                 && same_plane(prev, first)
                 && ((mixed && prev.editor_paragraph && first.editor_paragraph)
@@ -431,7 +444,7 @@ pub(super) fn rewrite_styled_block_extra(
                     return Err(EditError::Invalid(format!("the selected font resource {resource} cannot show U+{:04X}", u32::from(ch))));
                 }
                 resource.clone()
-            } else if metrics.get(&source.font).is_some_and(|m| source_encodes(m, &s)) {
+            } else if metrics.get(&source.font).is_some_and(|m| ch == '\u{a0}' || source_encodes(m, &s)) {
                 source.font.clone()
             } else if let Some((name, _)) = metrics.iter().find(|(_, m)| {
                 pdfcraft_fonts::embedding::face_key(&m.base_font) == pdfcraft_fonts::embedding::face_key(&source.base_font) && source_encodes(m, &s)
@@ -757,7 +770,16 @@ pub(super) fn rewrite_styled_block_extra(
     let centered = block.rows.len() > 1
         && left_span > first.size * 0.5
         && block.rows.iter().all(|row| row_rect(row, lines).is_some_and(|r| ((r[0] + r[2]) / 2.0 - centre).abs() < first.size));
-    let source_leading = if data.is_some() {
+    // Inline formatting (including a fallback glyph) must not turn every original
+    // baseline into fixed 1.5 spacing. Empty rows have no source anchor.
+    let preserve_rows = style.line_spacing.is_none()
+        && style.size.is_none()
+        && (data.is_none()
+            || (block.rows.len() > 1
+                && rows.iter().all(|row| !row.is_empty())
+                && style.ranges.iter().all(|r| r.size.is_none())
+                && style.width.is_none_or(|w| (w - (block.rect[2] - block.rect[0])).abs() < 0.1)));
+    let source_leading = if data.is_some() && !preserve_rows {
         rows.iter().flatten().filter_map(|item| lines.get(item.1).map(|line| size_of(line, item.1) * line.origin.k)).fold(0.1_f64, f64::max) * 1.5
     } else {
         block
@@ -769,17 +791,13 @@ pub(super) fn rewrite_styled_block_extra(
                 Some((a.origin.baseline - b.origin.baseline).abs())
             })
             .rfind(|v| *v > 0.0)
-            .unwrap_or(first.size * 1.5)
+            .unwrap_or_else(|| first.wrap_leading())
     };
     let logical_baseline = |line: &TextLine| line.origin.baseline - if data.is_some() { line.origin.state.rise * line.origin.k } else { 0.0 };
     let mut baseline = logical_baseline(first);
     for (row_index, row) in rows.iter().enumerate() {
         let anchor = block.rows.get(row_index).and_then(|r| r.first()).and_then(|i| lines.get(*i));
-        if data.is_none()
-            && style.line_spacing.is_none()
-            && style.size.is_none()
-            && let Some(anchor) = anchor
-        {
+        if preserve_rows && let Some(anchor) = anchor {
             baseline = logical_baseline(anchor);
         }
         let anchor = anchor.unwrap_or(first);

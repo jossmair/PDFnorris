@@ -46,6 +46,101 @@ fn png() -> Vec<u8> {
     bytes
 }
 
+fn heading_document(last_y: u32) -> Editor {
+    use pdfcraft_cos::{Dict, Stream};
+    let mut doc = pdfcraft_create::blank(595., 842., 1).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].obj;
+    let mut fonts = Dict::new();
+    for (resource, face) in [(b"F1", "Helvetica-Bold"), (b"F2", "Helvetica")] {
+        let mut font = Dict::new();
+        font.set(b"Type".to_vec(), Object::name("Font"));
+        font.set(b"Subtype".to_vec(), Object::name("Type1"));
+        font.set(b"BaseFont".to_vec(), Object::name(face));
+        fonts.set(resource.to_vec(), Object::Ref(doc.add(font)));
+    }
+    let stream = doc.add(Stream::flate(
+        Dict::new(),
+        format!(
+            "BT /F1 12 Tf 72 700 Td (First heading) Tj ET
+          BT /F2 12 Tf 72 679 Td (Body example text) Tj ET
+          BT /F1 12 Tf 72 {last_y} Td (Last heading) Tj ET"
+        )
+        .as_bytes(),
+    ));
+    let mut resources = Dict::new();
+    resources.set(b"Font".to_vec(), Object::Dict(fonts));
+    doc.update_dict(page, |p| {
+        p.set(b"Resources".to_vec(), Object::Dict(resources));
+        p.set(b"Contents".to_vec(), Object::Ref(stream));
+    })
+    .unwrap();
+    Editor::from_bytes(serialize(&doc)).unwrap()
+}
+
+#[test]
+fn separated_headings_keep_their_own_block_and_old_draft_indices_still_work() {
+    let mut e = heading_document(656);
+    assert_eq!(e.blocks(0).unwrap().len(), 2);
+    e.restore_grouping_revision(1).unwrap();
+    assert_eq!(e.blocks(0).unwrap().len(), 1);
+    e.restore_grouping_revision(2).unwrap();
+    assert_eq!(e.blocks(0).unwrap()[1].editor_text, "Last heading");
+    e.rewrite(
+        0,
+        0,
+        Some("First heading\nNew body"),
+        &BlockStyle::default(),
+    )
+    .unwrap();
+    let after = reopen(&mut e, "separate-headings.pdf");
+    assert_eq!(after.blocks(0).unwrap()[1].editor_text, "Last heading");
+    let last = pdfcraft_edit::text_lines(&after.doc, 0)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(last.baseline(), [72., 656.]);
+    assert!(last.bold);
+}
+
+#[test]
+fn editing_text_with_a_nonbreaking_space_keeps_native_heading_fonts_and_baselines() {
+    let mut e = heading_document(662);
+    assert_eq!(e.blocks(0).unwrap().len(), 1);
+    let headings = |e: &Editor| {
+        pdfcraft_edit::text_lines(&e.doc, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|line| line.text.ends_with("heading"))
+            .map(|line| (line.bold, line.baseline(), line.base_font))
+            .collect::<Vec<_>>()
+    };
+    let before = headings(&e);
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().all(|(bold, _, _)| *bold));
+    e.rewrite(
+        0,
+        0,
+        Some(
+            "First heading
+Body text
+Last heading",
+        ),
+        &BlockStyle::default(),
+    )
+    .unwrap();
+    let e = reopen(&mut e, "native-heading-nonbreaking-space.pdf");
+    assert_eq!(headings(&e), before);
+    let extraction = plain(&e);
+    assert!(
+        extraction
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Body text")
+    );
+    assert!(!extraction.contains("example"));
+}
+
 #[test]
 fn moving_an_image_carries_its_mask_but_leaves_the_preceding_decoration() {
     let doc = pdfcraft_create::blank(595., 842., 1).unwrap();

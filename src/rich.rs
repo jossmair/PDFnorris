@@ -93,12 +93,16 @@ pub fn apply(spans: &mut Vec<Span>, range: Range<usize>, delta: &Format) {
     edges.sort_unstable();
     edges.dedup();
     let mut output: Vec<Span> = Vec::new();
+    let mut existing = spans.iter().peekable();
     for edge in edges.windows(2) {
         let start = edge[0];
         let end = edge[1];
-        let mut f = spans
-            .iter()
-            .find(|s| s.range.contains(&start))
+        while existing.peek().is_some_and(|s| s.range.end <= start) {
+            existing.next();
+        }
+        let mut f = existing
+            .peek()
+            .filter(|s| s.range.contains(&start))
             .map(|s| s.format.clone())
             .unwrap_or_default();
         if range.contains(&start) {
@@ -138,12 +142,31 @@ pub fn remap(spans: &mut Vec<Span>, old: &str, new: &str) {
         .take_while(|(a, b)| a == b)
         .map(|(c, _)| c.len_utf8())
         .sum::<usize>();
-    let end = old.len() - suffix;
-    let new_end = new.len() - suffix;
+    remap_edit(
+        spans,
+        old,
+        prefix,
+        old.len() - suffix,
+        new.len() - suffix,
+        true,
+    );
+}
+
+fn remap_edit(
+    spans: &mut Vec<Span>,
+    old: &str,
+    prefix: usize,
+    end: usize,
+    new_end: usize,
+    inherit: bool,
+) {
     let mut output = Vec::new();
     let inherited = spans
         .iter()
-        .find(|s| s.range.contains(&prefix) || s.range.end == prefix)
+        .find(|s| {
+            s.range.contains(&prefix)
+                || (prefix == end && s.range.end == prefix && !old[..prefix].ends_with('\n'))
+        })
         .map(|s| s.format.clone());
     for span in spans.iter() {
         if span.range.start < prefix {
@@ -166,7 +189,8 @@ pub fn remap(spans: &mut Vec<Span>, old: &str, new: &str) {
             }
         }
     }
-    if new_end > prefix
+    if inherit
+        && new_end > prefix
         && let Some(format) = inherited
     {
         output.push(Span {
@@ -175,6 +199,15 @@ pub fn remap(spans: &mut Vec<Span>, old: &str, new: &str) {
         });
     }
     output.sort_by_key(|s| s.range.start);
+    // Adjacent edits in the same style must not consume one metadata slot per key.
+    output.dedup_by(|next, previous| {
+        if previous.range.end == next.range.start && previous.format == next.format {
+            previous.range.end = next.range.end;
+            true
+        } else {
+            false
+        }
+    });
     *spans = output;
 }
 pub fn byte_range(text: &str, chars: Range<usize>) -> Option<Range<usize>> {
@@ -190,6 +223,22 @@ pub fn byte_range(text: &str, chars: Range<usize>) -> Option<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typing_coalesces_spans_and_replacing_the_body_keeps_its_style() {
+        let mut spans = vec![Span {
+            range: 0..5,
+            format: Format {
+                bold: Some(true),
+                ..Default::default()
+            },
+        }];
+        remap(&mut spans, "TitleBody", "TitleTexte");
+        assert_eq!(spans[0].range, 0..5);
+        remap(&mut spans, "TitleTexte", "TitXleTexte");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].range, 0..6);
+    }
+
     #[test]
     fn formatting_tracks_unicode_replacements_without_cutting_characters() {
         let old = "Un été à Paris.";

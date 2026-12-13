@@ -115,3 +115,125 @@ fn nearby_owned_frames_and_distant_columns_remain_independently_editable() {
             && text.contains("Colonne gauche")
     );
 }
+
+#[test]
+fn same_advance_correction_preserves_native_kerning_and_other_rows() {
+    let mut e = source(b"BT /F1 14 Tf 50 500 Td [(La) -100 ( page) 70 ( exacte)] TJ 0 -18 Td (Suite intacte) Tj ET");
+    let before = e.bytes.clone();
+    let original = e.blocks(0).unwrap()[0].editor_text.clone();
+    let draft = original.replacen("La", "Le", 1);
+    assert_ne!(original, draft);
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let changed = e.bytes.clone();
+    e.undo().unwrap();
+    assert_eq!(e.bytes, before);
+    e.redo().unwrap();
+    assert_eq!(e.bytes, changed);
+    let reopened = Editor::from_bytes(changed.as_ref().clone()).unwrap();
+    assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+    let raw = content_of(&reopened);
+    assert!(
+        raw.contains("-100") && raw.contains("70") && raw.contains("TJ"),
+        "{raw}"
+    );
+    assert!(raw.contains("0 -18 Td (Suite intacte) Tj ET"));
+}
+
+fn content_of(reopened: &Editor) -> String {
+    let pages = pdfcraft_model::pages(&reopened.doc);
+    let Object::Stream(stream) = reopened
+        .doc
+        .resolve(pages[0].dict.get(b"Contents").unwrap())
+        .as_ref()
+        .clone()
+    else {
+        panic!("expected one stream")
+    };
+    String::from_utf8(stream.decoded().unwrap()).unwrap()
+}
+
+#[test]
+fn wider_letter_in_a_fragment_keeps_the_next_word_and_pen_in_place() {
+    // In Helvetica, changing c into e adds 56 units. The following
+    // space absorbs the difference before the independently painted suffix.
+    let mut e = source(b"BT /F1 14 Tf 50 500 Td (Un ) Tj [(lac) -30 ( calme )] TJ (ici) Tj ET");
+    let original = e.blocks(0).unwrap()[0].editor_text.clone();
+    let draft = original.replacen("lac", "lae", 1);
+    assert_ne!(original, draft);
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+    let raw = content_of(&reopened);
+    assert!(
+        raw.contains("-30") && raw.contains("56") && raw.contains("(ici) Tj ET"),
+        "{raw}"
+    );
+    assert!(raw.contains("(Un ) Tj"), "{raw}");
+}
+
+#[test]
+fn changing_several_letters_keeps_adjacent_actual_text_and_original_kerning() {
+    let mut e=source(b"BT /F1 14 Tf 50 500 Td /Span << /ActualText (fi) >> BDC (f) Tj (i) Tj EMC [(ne ) -12 (ab) 8 (ba) -20 ( ici)] TJ ET");
+    let original = e.blocks(0).unwrap()[0].editor_text.clone();
+    let draft = original.replacen("abba", "baab", 1);
+    assert_ne!(original, draft);
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+    let raw = content_of(&reopened);
+    assert!(
+        raw.contains("/ActualText (fi)") && raw.contains("(f) Tj (i) Tj EMC"),
+        "{raw}"
+    );
+    assert!(
+        raw.contains("-12") && raw.contains("-20") && raw.contains("8"),
+        "{raw}"
+    );
+}
+
+#[test]
+fn compact_title_does_not_wrap_the_separately_positioned_colon() {
+    let mut e=source(b"BT /F1 12 Tf 50 500 Td [(Exer) -2 (cice)] TJ ET BT /F1 12 Tf 96 500 Td ( :) Tj ET BT /F1 12 Tf 50 486 Td (Suite intacte) Tj ET");
+    let original = e.blocks(0).unwrap()[0].editor_text.clone();
+    let draft = original.replacen("Exercice", "Exerciee", 1);
+    assert_ne!(original, draft);
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+    let raw = content_of(&reopened);
+    assert!(
+        raw.contains("96 500 Td ( :) Tj ET") && raw.contains("50 486 Td (Suite intacte) Tj ET"),
+        "{raw}"
+    );
+}
+
+#[test]
+fn successive_corrections_preserve_the_anchor_after_reopening_and_undo() {
+    let mut e = source(b"BT /F1 14 Tf 50 500 Td [(Le ) -15 (lac calme )] TJ (ici) Tj 0 -18 Td (Suite intacte) Tj ET");
+    let anchor = |e: &Editor| {
+        let lines = pdfcraft_edit::text_lines(&e.doc, 0).unwrap();
+        lines
+            .into_iter()
+            .map(|l| (l.base_font, l.rect))
+            .collect::<Vec<_>>()
+    };
+    let initial = anchor(&e);
+    for (from, to) in [("lac", "lae"), ("lae", "lac")].into_iter().cycle().take(6) {
+        let before = e.bytes.clone();
+        let original = e.blocks(0).unwrap()[0].editor_text.clone();
+        let draft = original.replacen(from, to, 1);
+        assert_ne!(original, draft);
+        e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+        e.undo().unwrap();
+        assert_eq!(e.bytes, before);
+        e.redo().unwrap();
+        e = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+        assert_eq!(e.blocks(0).unwrap()[0].editor_text, draft);
+        let after = anchor(&e);
+        assert_eq!(after.len(), initial.len());
+        for ((face, rect), (old_face, old_rect)) in after.iter().zip(&initial) {
+            assert_eq!(face, old_face);
+            assert!(rect.iter().zip(old_rect).all(|(a, b)| (a - b).abs() < 0.01));
+        }
+    }
+}

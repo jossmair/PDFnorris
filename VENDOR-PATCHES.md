@@ -94,3 +94,45 @@ répéter les deux passages en alternant leur ordre.
 Conserver les sorties privées en local. Un refus, une différence de rendu,
 une erreur du vérificateur et une absence de texte éditable sont des résultats
 distincts. Ce parcours échantillonne une édition par document.
+
+## Édition de texte et séparation des exercices
+
+Correctif local sur la base applicative `cd0b2b4` (V1.16), sans mise à jour
+de PdfCraft. Les fichiers concernés sont `crates/edit/src/text.rs` et
+`crates/edit/src/text_regions.rs` sous `vendor/pdfcraft`.
+
+- Le nouveau point d’entrée `text::grouping_revision` distingue les deux
+  anciens regroupements (0 et 1) du regroupement courant (2). Conserver
+  cette correspondance pour restaurer les indices de blocs des brouillons.
+- Dans les blocs natifs, un titre gras bien séparé et certaines ruptures
+  entre paragraphes commencent une nouvelle sélection. Les cadres déjà
+  balisés par l’éditeur et le regroupement des exports restent distincts.
+- Lors d’un remplacement, le style du premier caractère remplacé prime.
+  Le moteur tient compte des espaces insécables absentes de la police
+  et conserve les lignes de base lors des changements de style compatibles.
+
+Pour contrôler un nouveau portage, exécuter `cargo test --locked --test roundtrip heading`,
+`cargo test --locked --bin pdfnorris mixed_type` et les tests de restauration
+des brouillons. La distinction entre fin de ligne et fin de paragraphe
+reste une hypothèse géométrique lorsque le PDF ne décrit aucune structure.
+
+### Corrections locales dans un mot
+
+Dans `text.rs`, `correct_native_run` essaie d'abord de modifier l'opérateur
+`Tj` ou `TJ` du mot corrigé. Cette voie exige un même nombre de lettres, un
+seul opérateur source, une police capable d'encoder puis de redécoder les
+lettres et aucune demande de changement de style. Le moteur vérifie la
+correspondance avec la ligne et refuse cette voie pour le texte invisible,
+les doublons superposés et les glyphes couverts par `ActualText`. Les
+séquences voisines, y compris les ligatures balisées, restent en place.
+
+Une différence d'avance admissible se compense de préférence dans
+l'espace suivant. Pour une lettre plus large sans espace disponible,
+la réduction est limitée à 0,014 em par intervalle et 0,08 em au total.
+Si ces conditions ne sont pas réunies, la composition habituelle reste
+responsable de la mise en page. Les contrôles de découpe et de police
+restent actifs. Cette modification interne n'ajoute aucune dépendance.
+
+Exécuter `cargo test --locked --test text_fragments` avant tout remplacement
+du moteur. Vérifier également l'édition répétée après réouverture et les
+titres dont la ponctuation est placée indépendamment.

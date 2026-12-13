@@ -75,7 +75,7 @@ impl App {
             for (key, style) in [(Key::B, 0), (Key::I, 1), (Key::U, 2)] {
                 if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, key)) {
                     if let Some(s) = self.inline.as_ref().map(|i| i.selection.clone()) {
-                        let f = s.active_format();
+                        let f = self.caret_format(&s);
                         match style {
                             0 => self.font_variant(
                                 ctx,
@@ -101,10 +101,7 @@ impl App {
             }
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.inline = None;
-            } else if ctx.input_mut(|i| {
-                i.consume_key(Modifiers::NONE, Key::Enter)
-                    || i.consume_key(Modifiers::CTRL, Key::Enter)
-            }) {
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Enter)) {
                 self.commit_text_keep_focus(ctx);
             }
             return;

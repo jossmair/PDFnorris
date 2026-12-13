@@ -11,6 +11,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import multiprocessing
 from pathlib import Path
 import shutil
 import statistics
@@ -139,6 +140,18 @@ def run(command, timeout):
         return {"status": "invalid_probe_result"}
 
 
+def text_comparison(source, result, record):
+    try:
+        measured = compare(source, result, record)
+        if measured["status"] == "ok" and not record.get("text_matches"):
+            measured["status"] = "text_mismatch"
+        return measured
+    except StructuralDifference as exc:
+        return {"status": "unexpected_difference", "structure": str(exc)}
+    except Exception as exc:
+        return {"status": "oracle_error", "category": type(exc).__name__}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sources", type=Path, nargs="+")
@@ -149,7 +162,7 @@ def main():
     ap.add_argument("--cohort", type=Path, help="Use exactly the input hashes from a previous report.json")
     ap.add_argument("--expect-fixtures", type=Path, help="Check every move result against the synthetic manifest")
     ap.add_argument("--timeout", type=int, default=90)
-    ap.add_argument("--phase", choices=["move", "delete", "docx", "odt", "ocr"], default="move")
+    ap.add_argument("--phase", choices=["move", "delete", "text", "docx", "odt", "ocr"], default="move")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--compare", nargs=3)
     args = ap.parse_args()
@@ -208,12 +221,14 @@ def main():
                 expected[hashlib.file_digest(stream, "sha256").hexdigest()] = row["expected"]
         if set(expected) != set(digests):
             ap.error("Fixture inputs differ from the manifest")
+    # Reuse an isolated reader across a short batch, with a hard timeout per file.
+    reader = None
     for digest in digests:
         source = sources[digest]
         ident = f"case-{len(records)+1:04d}"
         dest = output / ident
         started = time.monotonic()
-        native = args.phase in {"move", "delete"}
+        native = args.phase in {"move", "delete", "text"}
         command = [str(probe), str(source), str(dest), args.phase] if native else [str(probe), args.phase, str(source), str(dest)]
         record = run(command, args.timeout)
         record["id"] = ident
@@ -222,7 +237,18 @@ def main():
             record["source_unchanged"] = hashlib.file_digest(stream, "sha256").hexdigest() == digest
         # Diagnostic probes can contain source-derived error messages: omit those.
         record.pop("error", None)
-        if record.get("status") == "ok" and native:
+        if record.get("status") == "ok" and args.phase == "text":
+            if reader is None:
+                reader = multiprocessing.Pool(1, maxtasksperchild=40)
+            task = reader.apply_async(text_comparison, (source, dest/"result.pdf", record))
+            try:
+                record["differential"] = task.get(timeout=args.timeout)
+            except multiprocessing.TimeoutError:
+                reader.terminate()
+                reader.join()
+                reader = None
+                record["differential"] = {"status": "timeout"}
+        elif record.get("status") == "ok" and native:
             pending = output / "pending.json"
             pending.write_text(json.dumps(record), encoding="utf8")
             record["differential"] = run([sys.executable, str(Path(__file__).resolve()), "--oracle-dir", str(args.oracle_dir.resolve()), "--compare", str(source), str(dest/"result.pdf"), str(pending)], args.timeout)
@@ -251,6 +277,9 @@ def main():
             shutil.rmtree(dest)  # Only this newly-created output, never a source.
         if len(records) % 10 == 0:
             print(json.dumps({"completed":len(records)}), flush=True)
+    if reader:
+        reader.close()
+        reader.join()
     durations = sorted(r["wall_seconds"] for r in records)
     summary = {"tested":len(records), "phase":args.phase, "memory_limit_mib":1536 if job else None,
                "median_seconds":statistics.median(durations) if durations else None,

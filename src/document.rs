@@ -112,15 +112,20 @@ impl Editor {
         self.revision != self.saved_revision
     }
     /// Old draft block indexes must use the grouping with which they were captured.
+    pub fn text_grouping_revision(&self) -> u8 {
+        pdfcraft_edit::text::grouping_revision(&self.doc)
+    }
     pub fn legacy_text_grouping(&self) -> bool {
-        self.doc.root().is_some_and(|root| {
-            self.doc.get(root).as_dict().is_some_and(|d| {
-                d.get(b"PNLegacyTextGrouping") == Some(&pdfcraft_cos::Object::Bool(true))
-            })
-        })
+        self.text_grouping_revision() == 0
     }
     pub fn restore_text_grouping(&mut self, legacy: bool) -> Result<()> {
-        if legacy == self.legacy_text_grouping() {
+        self.restore_grouping_revision(if legacy { 0 } else { 2 })
+    }
+    pub fn restore_grouping_revision(&mut self, revision: u8) -> Result<()> {
+        if revision > 2 {
+            return Err("Version de regroupement inconnue.".into());
+        }
+        if revision == self.text_grouping_revision() {
             return Ok(());
         }
         let root = self
@@ -129,13 +134,15 @@ impl Editor {
             .ok_or("Structure du document récupéré introuvable.")?;
         self.doc
             .update_dict(root, |d| {
-                if legacy {
-                    d.set(
-                        b"PNLegacyTextGrouping".to_vec(),
-                        pdfcraft_cos::Object::Bool(true),
-                    );
-                } else {
-                    d.remove(b"PNLegacyTextGrouping");
+                d.remove(b"PNLegacyTextGrouping");
+                d.remove(b"PNContinuousTextGrouping");
+                if revision < 2 {
+                    let key = if revision == 0 {
+                        b"PNLegacyTextGrouping".as_slice()
+                    } else {
+                        b"PNContinuousTextGrouping".as_slice()
+                    };
+                    d.set(key.to_vec(), pdfcraft_cos::Object::Bool(true));
                 }
             })
             .map_err(|e| e.to_string())

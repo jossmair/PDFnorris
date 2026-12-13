@@ -770,6 +770,18 @@ impl App {
                 }) {
                     return true;
                 }
+                // Rebuilding or removing a paragraph can renumber the next one.
+                // Hit-test only after committing the previous text transaction.
+                if self
+                    .inline
+                    .as_ref()
+                    .is_some_and(|i| !i.committed && i.changed())
+                {
+                    if !self.finish_text() {
+                        return true;
+                    }
+                    self.inventory(page);
+                }
                 if response.double_clicked()
                     && self.workspace == Workspace::Edit
                     && self.tool == Tool::Edit
@@ -1167,6 +1179,10 @@ impl App {
             if matches!(drag.mode, DragMode::Create) {
                 if let Some(selection) = self.selected.clone() {
                     self.begin_text(ui.ctx(), selection);
+                    if let (Some(inline), Some(editor)) = (&mut self.inline, &self.editor) {
+                        inline.match_nearby_text(editor);
+                        self.selected = Some(inline.selection.clone());
+                    }
                 }
             }
             if self.editor.as_ref().map(Editor::revision) != before {

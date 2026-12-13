@@ -136,7 +136,7 @@ impl Snapshot {
     pub fn capture(inline: &inline::Inline, zoom: f32, scroll: Vec2, collapsed: bool) -> Self {
         Self {
             version: 2,
-            grouping_revision: u8::from(!inline.legacy_grouping),
+            grouping_revision: inline.grouping_revision,
             selection: inline.selection.clone(),
             original: inline.original.clone(),
             caret: inline
@@ -156,7 +156,7 @@ impl Snapshot {
     pub fn comment(selection: Selection, zoom: f32, scroll: Vec2, collapsed: bool) -> Self {
         Self {
             version: 2,
-            grouping_revision: 1,
+            grouping_revision: 2,
             selection,
             original: String::new(),
             caret: None,
@@ -202,7 +202,7 @@ impl Snapshot {
         result
     }
     fn restore_inner(self, app: &mut App, ctx: &egui::Context) -> Result<()> {
-        if !matches!(self.version, 1 | 2) || self.grouping_revision > 1 {
+        if !matches!(self.version, 1 | 2) || self.grouping_revision > 2 {
             return Err("Version de brouillon non prise en charge.".into());
         }
         let e = app
@@ -211,7 +211,11 @@ impl Snapshot {
             .ok_or("Document récupéré indisponible")?;
         let s = &self.selection;
         if matches!(s.target, Target::Block(_)) {
-            e.restore_text_grouping(self.version == 1 || self.grouping_revision == 0)?;
+            e.restore_grouping_revision(if self.version == 1 {
+                0
+            } else {
+                self.grouping_revision
+            })?;
         }
         let page = e
             .info
@@ -424,7 +428,7 @@ mod tests {
         let inline = recovered.inline.as_ref().unwrap();
         assert_eq!(inline.original, "proche");
         assert_eq!(inline.selection.draft, "neuf");
-        assert_eq!(inline.selection.active_format().bold, Some(true));
+        assert_eq!(recovered.caret_format(&inline.selection).bold, Some(true));
         assert_eq!(inline.cursor.unwrap().primary.index.0, 2);
         assert!(recovered.finish_text(), "{:?}", recovered.message);
         let e = recovered.editor.as_ref().unwrap();

@@ -1,5 +1,68 @@
 # Validation de PDFnorris
 
+## V1.17 — Édition de texte · 13 décembre 2026
+
+Windows x64, Rust 1.99.1, application 1.0.17. Deux passages sur la même cohorte privée de 469 fichiers identifiés localement par SHA-256. La référence est le candidat local V1.17 avant la correction des opérateurs de texte. Elle inclut déjà les changements de regroupement et de saisie. Aucune mesure n’est attribuée rétroactivement à la V1.16.
+
+### Une correction par document
+
+Dans les trois premières pages, la sonde choisit un bloc visible d’au moins trois mots et d’au plus 2 048 octets, puis remplace une lettre par une autre déjà présente. Elle passe par `Editor::rewrite` sans la recherche de polices Windows de l’interface. Elle compare les octets après annulation et rétablissement, enregistre une copie puis la rouvre. Les refus et les documents sans échantillon adapté restent comptés à part.
+
+| Résultat sur les mêmes 469 fichiers | Avant | V1.17 |
+| --- | ---: | ---: |
+| Hors scénario | 86 | 86 |
+| Édition refusée | 9 | 4 |
+| Copies modifiées et rouvertes | 374 | 379 |
+| Contrôles de texte, de structure et de rendu réussis | 351 | 375 |
+| Écart hors bloc ou de structure | 18 | 1 |
+| Écart de texte seul | 2 | 0 |
+| Analyse indépendante impossible | 3 | 3 |
+
+Les 351 réussites initiales sont conservées. Les 24 gains viennent de 17 écarts hors bloc, deux écarts de texte et cinq refus résolus. Sur les 379 éditions acceptées, l’annulation et le rétablissement restituent exactement les octets attendus. Les 469 originaux ont conservé leur empreinte.
+
+- Le dernier écart concerne 4 pixels au-delà du seuil sur 4 296 888 hors zone. Aucun déplacement de caractère hors zone ni écart de structure n’a été relevé sur ce fichier.
+- Trois erreurs de lecture stricte (`PdfReadError`) empêchent la validation. Sur l’une de ces copies, le texte attendu n’est pas retrouvé à l’identique par la sonde. Ce cas figure uniquement dans les erreurs de lecture pour éviter de le compter deux fois.
+- Quatre corrections nécessitent des caractères absents de la police. Elles sont refusées sans mutation du document ni création d’historique.
+- Durée médiane du scénario complet de 0,390 s avant et 0,484 s après, P95 de 1,469 s et 1,906 s. Les compilations et essais concurrents différaient. Ces durées incluent les vérifications externes et ne mesurent pas la latence de frappe.
+
+La sonde vérifie que le bloc attendu se retrouve après suppression des blancs. pypdf 6.21.1 en mode strict compare notamment les dimensions, rotations, annotations, signets et formulaires. PDFium via pypdfium2 5.14.0 compare toutes les pages à 1,5 pixel par point, dans la limite de 1 400 pixels sur le grand côté. Il faut une différence visible dans la zone modifiée. À l’extérieur du rectangle augmenté de 2 points, tout pixel avec un écart supérieur à 2/255 par canal ou tout changement des caractères et de leurs coordonnées au centième de point signale un écart.
+
+### Dans la page modifiée
+
+PyMuPDF 1.27.2.3 extrait les caractères dans l’ordre du flux et applique la normalisation Unicode NFKC. Cette seconde mesure porte sur les 374 copies produites lors des **deux** passages. Les trois derniers contrôles exigent aussi une seule substitution détectée hors blancs.
+
+| Contrôle indépendant | Avant | V1.17 |
+| --- | ---: | ---: |
+| Nombre de blancs extrait différent | 116 | 18 |
+| Nombre de lignes extrait différent | 60 | 4 |
+| Une seule lettre différente dans l’ordre d’extraction | 317 | 364 |
+| Police, attributs, couleur et taille au centième de point identiques | 133 | 350 |
+| Ordonnées inchangées à 0,05 point près | 308 | 363 |
+| Positions X et Y inchangées à 0,05 point près | 46 | 185 |
+
+Sur les 379 copies finales, MuPDF détecte une seule substitution dans 369 cas et retrouve les mêmes styles dans 355 cas. Les dix autres extractions demandent un examen individuel. Un changement d’ordre d’extraction ou de segmentation peut modifier ces mesures sans perte visible. Une différence horizontale peut être nécessaire pour une lettre plus large. Les contrôles ne prouvent ni l’identité complète du rendu dans le bloc, ni la qualité de toutes les insertions longues, polices ou écritures complexes.
+
+### Contrôles de diffusion
+
+| Scénario | Résultat et preuve |
+| --- | --- |
+| Formatage et analyse statique | `cargo fmt --all -- --check` et `cargo clippy --locked --offline --all-targets -j 2 -- -D warnings` réussis. Avertissements de code inutilisé dans la dépendance locale winprint. |
+| Tests Rust | `cargo test --locked --offline --no-fail-fast -j 2 -- --test-threads=2` donne 332 réussites, aucun échec et un diagnostic privé DOCX ignoré. Les cas de `tests/text_fragments.rs` incluent six corrections successives avec annulation, rétablissement et réouverture, ainsi qu’une ponctuation placée séparément. |
+| Reprise après interruption | `recovery_probe` termine le premier processus avec le code attendu 77, puis récupère deux pages et le brouillon Unicode avec sa mise en forme. |
+| RustSec | `cargo audit --json --deny yanked` se termine avec le code 0. Zéro vulnérabilité connue signalée et six avertissements de maintenance sur chrono, proc-macro-error, ttf-parser, zbus_names, zvariant et zvariant_derive. |
+| Installateur et ZIP portable | `verify_portable.py` et `verify-setup.ps1` vérifient le contenu, les empreintes des fichiers livrés et la version de l’exécutable. Installation et désinstallation en dossier isolé. |
+| Utilisation réelle | Cette campagne teste le moteur et des interactions egui automatisées. Elle ne constitue pas une recette manuelle du bureau Windows, de NVDA ou de l’impression. |
+
+### Reproduction locale
+
+Utiliser des dossiers de sortie neufs hors du corpus. Les rapports détaillés contiennent des empreintes et de la géométrie. Les garder privés avec les copies. Le premier passage fournit le fichier de cohorte du suivant. La comparaison de mise en page nécessite PyMuPDF en plus des outils du banc. Ces outils ne sont pas distribués avec PDFnorris.
+
+```powershell
+cargo build --locked --release --example fidelity_probe
+python scripts/p0_corpus.py --sources $corpus --oracle-dir $oracle --phase text --probe target/release/examples/fidelity_probe.exe --cohort $cohorte --timeout 45 --keep --output $apres
+python scripts/check_text_layout.py --sources $corpus --results $avant $apres
+```
+
 ## V1.14 — Maintenance des dépendances · 10 décembre 2026
 
 Windows x64, build 26300. La V1.14 met à jour `serde_json` vers 1.0.157 et `serde`, `serde_core` et `serde_derive` vers 1.0.230.

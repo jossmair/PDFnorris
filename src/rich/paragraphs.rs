@@ -1,4 +1,4 @@
-use super::{Span, remap};
+use super::{Span, remap_edit};
 use std::ops::Range;
 
 const BULLET: &str = "• ";
@@ -47,10 +47,17 @@ pub fn toggle_bullets(
         }
         let count = if remove { BULLET.len() } else { 0 };
         let prefix = if remove { "" } else { BULLET };
-        let mut new = text.clone();
-        new.replace_range(start..start + count, prefix);
-        remap(spans, text, &new);
-        *text = new;
+        // The marker is not part of the word's rich style. Its exact position is
+        // known even when repeated whitespace would make a text diff ambiguous.
+        remap_edit(
+            spans,
+            text,
+            start,
+            start + count,
+            start + prefix.len(),
+            false,
+        );
+        text.replace_range(start..start + count, prefix);
         for position in positions.iter_mut() {
             if *position >= start {
                 *position = start + position.saturating_sub(start + count) + prefix.len();

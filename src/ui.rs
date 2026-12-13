@@ -688,10 +688,33 @@ impl App {
             self.selected = Some(inline.selection);
             return true;
         }
-        let s = inline.selection.clone();
+        let mut s = inline.selection.clone();
+        if let std::borrow::Cow::Owned(flowing) = inline.flowing_text(&s.draft) {
+            s.draft = flowing;
+        }
         if !self.permit() {
             self.inline = Some(inline);
             return false;
+        }
+        // Clearing the last character removes the object. Its old index now
+        // belongs to another block and must never be reused as the selection.
+        if s.draft.is_empty()
+            && !inline.original.is_empty()
+            && let Some(editor) = &mut self.editor
+        {
+            let removed = match s.target {
+                Target::Block(i) => Some(editor.delete_text_block(s.page, i)),
+                Target::Added(i) => Some(editor.delete_added(s.page, i)),
+                _ => None,
+            };
+            if let Some(result) = removed {
+                if self.changed(result, s.page) {
+                    self.selected = None;
+                    return true;
+                }
+                self.inline = Some(inline);
+                return false;
+            }
         }
         let (target, result) = match self.commit_text_selection(&s) {
             Ok(target) => (target, Ok(())),

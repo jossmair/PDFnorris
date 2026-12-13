@@ -3098,11 +3098,7 @@ fn font_can_be_chosen_before_typing_new_text() {
         .clone();
     app.choose_font(&ctx, font);
     assert_eq!(
-        app.inline
-            .as_ref()
-            .unwrap()
-            .selection
-            .active_format()
+        app.caret_format(&app.inline.as_ref().unwrap().selection)
             .font_name
             .as_deref(),
         Some("Arial")
@@ -3456,6 +3452,164 @@ fn selected_characters_and_whole_block_formatting_are_distinct() {
     );
 }
 
+fn mixed_type_fixture() -> Editor {
+    use pdfcraft_cos::{Dict, Object, Stream};
+    let mut doc = pdfcraft_create::blank(595., 842., 1).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].obj;
+    let mut fonts = Dict::new();
+    for (resource, face) in [(b"F1", "Helvetica-Bold"), (b"F2", "Times-Roman")] {
+        let mut font = Dict::new();
+        font.set(b"Type".to_vec(), Object::name("Font"));
+        font.set(b"Subtype".to_vec(), Object::name("Type1"));
+        font.set(b"BaseFont".to_vec(), Object::name(face));
+        fonts.set(resource.to_vec(), Object::Ref(doc.add(font)));
+    }
+    let stream = doc.add(Stream::flate(
+        Dict::new(),
+        b"BT /F1 14 Tf 72 700 Td (Heading) Tj ET
+          BT /F2 12 Tf 0.1 0.2 0.3 rg 72 678 Td (Measure the volume of this container) Tj ET
+          BT /F2 12 Tf 72 664 Td (in litres.) Tj ET",
+    ));
+    let mut resources = Dict::new();
+    resources.set(b"Font".to_vec(), Object::Dict(fonts));
+    doc.update_dict(page, |p| {
+        p.set(b"Resources".to_vec(), Object::Dict(resources));
+        p.set(b"Contents".to_vec(), Object::Ref(stream));
+    })
+    .unwrap();
+    Editor::from_bytes(pdfcraft_cos::write_full(&doc, &Default::default()).unwrap()).unwrap()
+}
+
+#[test]
+fn emptying_a_block_does_not_redirect_the_caret_to_its_neighbour() {
+    let (ctx, mut app) = setup();
+    app.install_opened(mixed_type_fixture());
+    let mut next = Selection::text(
+        0,
+        Target::New,
+        [72., 530., 270., 555.],
+        "Independent".into(),
+        12.,
+        [0.; 3],
+        false,
+    );
+    next.typing.bold = Some(true);
+    app.commit_text_selection(&next).unwrap();
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    app.begin_text(&ctx, s);
+    app.inline.as_mut().unwrap().selection.draft.clear();
+    assert!(app.finish_text(), "{:?}", app.message);
+    assert!(app.selected.is_none() && app.inline.is_none());
+    let after = app.selection_for(0, Target::Block(0)).unwrap();
+    assert_eq!(after.draft, "Independent");
+    app.editor.as_mut().unwrap().undo().unwrap();
+    assert!(
+        app.selection_for(0, Target::Block(0))
+            .unwrap()
+            .draft
+            .starts_with("Heading")
+    );
+}
+
+#[test]
+fn mixed_type_caret_and_reflow_follow_the_body_without_changing_the_heading() {
+    let (ctx, mut app) = setup();
+    app.install_opened(mixed_type_fixture());
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    app.begin_text(&ctx, s.clone());
+    assert_eq!(app.caret_format(&s).bold, Some(true));
+    app.inline.as_mut().unwrap().cursor =
+        Some(egui::text::CCursorRange::one(egui::text::CCursor::new(10)));
+    let format = app.caret_format(&s);
+    assert_eq!(format.bold, Some(false));
+    assert_eq!(format.size, Some(12.));
+    assert_eq!(format.font_name.as_deref(), Some("Times-Roman"));
+    let inline = app.inline.as_mut().unwrap();
+    let draft = s.draft.replace("this", "this large");
+    assert!(
+        inline
+            .flowing_text(&draft)
+            .ends_with("container in litres.")
+    );
+    let explicit = draft.replace("container\n", "container\n\n");
+    assert_eq!(inline.flowing_text(&explicit), explicit);
+    inline.selection.draft = draft;
+    assert!(app.finish_text(), "{:?}", app.message);
+    let e = app.editor.as_mut().unwrap();
+    let lines = pdfcraft_edit::text_lines(&e.doc, 0).unwrap();
+    assert!(lines[0].bold);
+    assert_eq!(lines[0].baseline(), [72., 700.]);
+    let body = lines.iter().find(|l| l.text.contains("large")).unwrap();
+    assert_eq!(body.base_font, "Times-Roman");
+    assert_eq!(body.size, 12.);
+    assert_eq!(lines.last().unwrap().baseline()[1], 664.);
+    e.undo().unwrap();
+    assert!(!e.text(0).unwrap().plain_text().contains("large"));
+    e.redo().unwrap();
+    assert!(e.text(0).unwrap().plain_text().contains("large"));
+}
+
+#[test]
+fn mixed_type_fallback_is_limited_to_the_missing_character_after_reopen() {
+    let (ctx, mut app) = setup();
+    app.install_opened(mixed_type_fixture());
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    app.begin_text(&ctx, s);
+    let inline = app.inline.as_mut().unwrap();
+    inline.selection.draft = inline.original.replace("litres.", "litres Ω.");
+    assert!(app.finish_text(), "{:?}", app.message);
+    let e = Editor::from_bytes(app.editor.as_ref().unwrap().bytes.as_ref().clone()).unwrap();
+    let data = e.text_formatting(0, 0).unwrap();
+    assert_eq!(data.spans.len(), 1);
+    assert_eq!(&data.text[data.spans[0].range.clone()], "Ω");
+    let lines = pdfcraft_edit::text_lines(&e.doc, 0).unwrap();
+    let title = lines
+        .iter()
+        .find(|l| l.text.starts_with("Heading"))
+        .unwrap();
+    assert_eq!(title.base_font, "Helvetica-Bold");
+    assert_eq!(title.size, 14.);
+    assert_eq!(title.baseline(), [72., 700.]);
+    let body = lines.iter().find(|l| l.text.contains("litres")).unwrap();
+    assert_eq!(body.base_font, "Times-Roman");
+    assert_eq!(body.baseline(), [72., 664.]);
+    assert_eq!(body.size, 12.);
+}
+
+#[test]
+fn mixed_type_new_frame_inherits_nearby_face_and_colour_only_in_its_column() {
+    let (ctx, mut app) = setup();
+    app.install_opened(mixed_type_fixture());
+    for x in [450., 72.] {
+        let s = Selection::text(
+            0,
+            Target::New,
+            [x, 650., x + 120., 683.],
+            String::new(),
+            14.,
+            [0.; 3],
+            false,
+        );
+        app.begin_text(&ctx, s);
+        let inline = app.inline.as_mut().unwrap();
+        inline.match_nearby_text(app.editor.as_ref().unwrap());
+        if x > 400. {
+            assert_eq!(inline.selection.typing, Default::default());
+            continue;
+        }
+        assert_eq!(inline.selection.typing.resource.as_deref(), Some("F2"));
+        inline.selection.draft = "Addition".into();
+        assert!(app.finish_text(), "{:?}", app.message);
+        let e = app.editor.as_ref().unwrap();
+        let re = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+        let lines = pdfcraft_edit::text_lines(&re.doc, 0).unwrap();
+        let new = lines.iter().find(|l| l.text == "Addition").unwrap();
+        assert_eq!(new.base_font, "Times-Roman");
+        assert_eq!(new.size, 12.);
+        assert_eq!(new.color, [0.1, 0.2, 0.3]);
+    }
+}
+
 #[test]
 fn unsupported_source_glyph_uses_named_covering_font_without_blocking_message() {
     let (ctx, mut app) = setup();
@@ -3469,6 +3623,16 @@ fn unsupported_source_glyph_uses_named_covering_font_without_blocking_message() 
     let data = e.text_formatting(0, 0).unwrap();
     assert!(!data.font_name.is_empty());
     assert!(e.text(0).unwrap().plain_text().contains('Ω'));
+    assert!(
+        data.spans
+            .iter()
+            .any(|span| data.text[span.range.clone()].contains('Ω'))
+    );
+    assert!(
+        data.spans
+            .iter()
+            .all(|span| span.range.start >= "Une correction : ".len())
+    );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test-output/17-police-adaptee.pdf");
     app.editor.as_mut().unwrap().save(&path).unwrap();
 }
@@ -4405,7 +4569,45 @@ fn plain_wheel_scrolls_without_changing_zoom() {
     assert!(app.scroll_offset.y > 0.);
 }
 #[test]
-fn enter_commits_source_text_and_keeps_previous_raster_visible() {
+fn enter_inserts_a_line_break_in_existing_text() {
+    let (ctx, mut app) = setup();
+    app.set_workspace(&ctx, Workspace::Edit);
+    app.set_tool(&ctx, Tool::Edit);
+    let mut selection = app.selection_for(0, Target::Block(0)).unwrap();
+    selection.draft = "Premieresuite".into();
+    app.begin_text(&ctx, selection);
+    app.inline.as_mut().unwrap().cursor =
+        Some(egui::text::CCursorRange::one(egui::text::CCursor::new(8)));
+    let id = egui::Id::new("direct-text");
+    for _ in 0..200 {
+        input_frame(&ctx, &mut app, vec![]);
+        if ctx.memory(|m| m.has_focus(id)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(ctx.memory(|m| m.has_focus(id)));
+    input_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let inline = app.inline.as_ref().unwrap();
+    assert_eq!(inline.selection.draft, "Premiere\nsuite");
+    assert_eq!(inline.cursor.unwrap().primary.index.0, 9);
+    assert!(app.finish_text(), "{:?}", app.message);
+    let text = app.editor.as_ref().unwrap().text(0).unwrap().plain_text();
+    assert!(text.contains("Premiere\nsuite"), "{text:?}");
+}
+
+#[test]
+fn ctrl_enter_commits_source_text_and_keeps_previous_raster_visible() {
     let (ctx, mut app) = setup();
     let selection = app.selection_for(0, Target::Block(0)).unwrap();
     app.begin_text(&ctx, selection);
@@ -4430,7 +4632,7 @@ fn enter_commits_source_text_and_keeps_previous_raster_visible() {
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: Modifiers::NONE,
+            modifiers: Modifiers::CTRL,
         }],
         ..Default::default()
     };
@@ -4602,7 +4804,7 @@ fn text_tool_drag_selects_characters_inside_the_editor_instead_of_starting_a_mar
 }
 
 #[test]
-fn typing_formatting_and_enter_keep_the_caret_zoom_and_document_position() {
+fn typing_formatting_and_ctrl_enter_keep_the_caret_zoom_and_document_position() {
     use egui::text::{CCursor, CCursorRange};
     let (ctx, mut app) = setup();
     app.workspace = Workspace::Edit;
@@ -4665,7 +4867,7 @@ fn typing_formatting_and_enter_keep_the_caret_zoom_and_document_position() {
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: Modifiers::NONE,
+            modifiers: Modifiers::CTRL,
         }],
     );
     for _ in 0..50 {

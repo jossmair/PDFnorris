@@ -176,7 +176,13 @@ impl FontBook {
                 .clone(),
         }
     }
-    pub fn covering(&self, preferred: &str, text: &str) -> Option<FontFace> {
+    pub fn covering(
+        &self,
+        preferred: &str,
+        text: &str,
+        bold: bool,
+        italic: bool,
+    ) -> Option<FontFace> {
         let normalize = |s: &str| {
             s.chars()
                 .filter(char::is_ascii_alphanumeric)
@@ -194,15 +200,16 @@ impl FontBook {
             &key
         };
         let mut candidates: Vec<_> = self.entries.iter().collect();
-        candidates.sort_by_key(|f| {
+        candidates.sort_by_cached_key(|f| {
             let family = normalize(&f.family);
-            if family == alias || key.starts_with(&family) {
+            let rank = if family == alias || key.starts_with(&family) {
                 0
-            } else if f.family == "Inter" && !f.bold {
+            } else if f.family == "Inter" {
                 1
             } else {
                 2
-            }
+            };
+            (rank, f.bold != bold, f.italic != italic)
         });
         candidates
             .into_iter()
@@ -212,17 +219,103 @@ impl FontBook {
             })
             .cloned()
     }
+    /// Retry a font failure using local, embeddable faces for the missing runs.
+    fn complete_runs(
+        &self,
+        e: &Editor,
+        s: &Selection,
+        data: &mut pdfnorris::rich::TextData,
+        fonts: &mut Vec<(String, Vec<u8>)>,
+        error: &str,
+    ) -> Result<()> {
+        let mut missing = Vec::new();
+        if let Target::Block(index) = s.target {
+            let blocks =
+                pdfcraft_edit::text_blocks(&e.doc, s.page).map_err(|_| error.to_owned())?;
+            let block = blocks.get(index).ok_or_else(|| error.to_owned())?;
+            let lines = pdfcraft_edit::text_lines(&e.doc, s.page).map_err(|_| error.to_owned())?;
+            let page_fonts = pdfcraft_model::pages(&e.doc)
+                .get(s.page)
+                .and_then(|p| p.dict.get(b"Resources"))
+                .and_then(|r| e.doc.dict(r))
+                .and_then(|r| r.get(b"Font").and_then(|f| e.doc.dict(f)))
+                .ok_or_else(|| error.to_owned())?;
+            let mut metrics = std::collections::HashMap::new();
+            for (range, source) in block.edited_spans(&data.text) {
+                let line = lines.get(source).ok_or_else(|| error.to_owned())?;
+                let face = metrics
+                    .entry(&line.font)
+                    .or_insert_with(|| {
+                        page_fonts
+                            .get(line.font.as_bytes())
+                            .and_then(|f| e.doc.dict(f))
+                            .map(|dict| pdfcraft_fonts::pdf::Metrics::from_dict(&e.doc, &dict))
+                    })
+                    .as_ref()
+                    .ok_or_else(|| error.to_owned())?;
+                let mut start = None;
+                for (offset, ch) in data.text[range.clone()]
+                    .char_indices()
+                    .chain(std::iter::once((range.len(), ' ')))
+                {
+                    let at = range.start + offset;
+                    if !ch.is_whitespace() && face.encode(ch.encode_utf8(&mut [0; 4])).is_none() {
+                        start.get_or_insert(at);
+                    } else if let Some(from) = start.take() {
+                        if missing.len() >= 1024 {
+                            return Err(error.to_owned());
+                        }
+                        missing.push((from..at, line.base_font.clone(), line.bold, line.italic));
+                    }
+                }
+            }
+        } else {
+            missing.push((0..data.text.len(), s.font_name.clone(), s.bold, s.italic));
+        }
+        if missing.is_empty() {
+            return Err(error.to_owned());
+        }
+        // A missing glyph must never change the typeface of a neighbouring run.
+        for (range, name, bold, italic) in missing {
+            let font = self
+                .covering(&name, &data.text[range.clone()], bold, italic)
+                .ok_or_else(|| error.to_owned())?;
+            let key = format!("automatic:{}", font.name);
+            if !fonts.iter().any(|(id, _)| id == &key) {
+                fonts.push((key.clone(), font.bytes()?));
+            }
+            if range == (0..data.text.len()) {
+                data.font_name = font.name.clone();
+            }
+            pdfnorris::rich::apply(
+                &mut data.spans,
+                range,
+                &pdfnorris::rich::Format {
+                    resource: Some(key),
+                    font_name: Some(font.name),
+                    ..Default::default()
+                },
+            );
+        }
+        Ok(())
+    }
 }
 
 impl Selection {
-    pub(super) fn active_format(&self) -> pdfnorris::rich::Format {
-        let index = self.text_range.as_ref().map_or(0, |r| r.start);
+    fn format_at(&self, index: usize) -> pdfnorris::rich::Format {
         self.rich
             .iter()
             .find(|s| s.range.contains(&index))
             .map(|s| s.format.clone())
-            .unwrap_or_else(|| self.typing.clone())
+            .unwrap_or_else(|| {
+                if self.draft.is_empty() {
+                    self.typing.clone()
+                } else {
+                    Default::default()
+                }
+            })
     }
+
     pub(super) fn data(&self, p: &PageInfo) -> pdfnorris::rich::TextData {
         let rect = if matches!(self.target, Target::New | Target::Added(_)) {
             let v = self.view_rect(p);
@@ -255,6 +348,59 @@ impl Selection {
     }
 }
 impl App {
+    /// The heading is often the first run, but it doesn't describe the body below it.
+    pub(super) fn caret_format(&self, s: &Selection) -> pdfnorris::rich::Format {
+        let inline = self.inline.as_ref().filter(|i| {
+            !i.committed && i.selection.target == s.target && i.selection.page == s.page
+        });
+        let index = s
+            .text_range
+            .as_ref()
+            .map(|r| r.start)
+            .or_else(|| {
+                let caret = inline?.cursor?.primary.index.0;
+                let position = s
+                    .draft
+                    .char_indices()
+                    .nth(caret)
+                    .map_or(s.draft.len(), |(i, _)| i);
+                Some(
+                    s.draft[..position]
+                        .char_indices()
+                        .next_back()
+                        .filter(|(_, c)| *c != '\n')
+                        .map_or(position, |(i, _)| i),
+                )
+            })
+            .unwrap_or(0);
+        let mut format = s.format_at(index);
+        if let Some(inline) = inline
+            && let Some(block) = &inline.source
+        {
+            let edited;
+            let spans = if s.draft == block.editor_text {
+                &block.spans
+            } else {
+                edited = block.edited_spans(&s.draft);
+                &edited
+            };
+            if let Some(line) = spans
+                .iter()
+                .find(|(r, _)| r.contains(&index))
+                .and_then(|(_, i)| inline.lines.get(*i))
+            {
+                format.font_name.get_or_insert_with(|| {
+                    line.base_font.rsplit('+').next().unwrap_or_default().into()
+                });
+                format.bold.get_or_insert(line.bold);
+                format.italic.get_or_insert(line.italic);
+                format.size.get_or_insert(line.size);
+                format.color.get_or_insert(line.color);
+            }
+        }
+        format
+    }
+
     pub(super) fn apply_format(
         &mut self,
         ctx: &egui::Context,
@@ -341,8 +487,8 @@ impl App {
         else {
             return;
         };
-        let name = s
-            .active_format()
+        let name = self
+            .caret_format(s)
             .font_name
             .unwrap_or_else(|| s.font_name.clone());
         let base = self
@@ -389,7 +535,7 @@ impl App {
     pub(super) fn text_controls(&mut self, ui: &mut egui::Ui, s: &Selection) {
         let locale = self.locale;
         let ctx = ui.ctx().clone();
-        let format = s.active_format();
+        let format = self.caret_format(s);
         ui.label(locale.text("Police"));
         let name = format.font_name.as_deref().unwrap_or(&s.font_name);
         let mut choose = None;
@@ -766,22 +912,8 @@ impl App {
                     || error.to_lowercase().contains("font")
                     || error.to_lowercase().contains("glyph") =>
             {
-                let font = self
-                    .fonts
-                    .covering(&s.font_name, &s.draft)
-                    .ok_or(error.clone())?;
-                let key = "automatic-full-face".to_string();
-                fonts.push((key.clone(), font.bytes()?));
-                pdfnorris::rich::apply(
-                    &mut data.spans,
-                    0..data.text.len(),
-                    &pdfnorris::rich::Format {
-                        resource: Some(key),
-                        font_name: Some(font.name.clone()),
-                        ..Default::default()
-                    },
-                );
-                data.font_name = font.name;
+                self.fonts
+                    .complete_runs(e, s, &mut data, &mut fonts, &error)?;
                 apply(e, data, &fonts)
             }
             Err(error) => Err(error),
