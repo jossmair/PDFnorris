@@ -1,5 +1,19 @@
 # Validation de PDFnorris
 
+## V1.18 — Sélection des traits · 13 décembre 2026
+
+Windows x64, application 1.0.18. Le test egui `selected_diagonal_follows_the_segment_without_a_box` inspecte les formes dessinées. Il vérifie que le segment orange joint les extrémités et qu’aucun contour quadrilatéral fermé ne l’accompagne.
+
+| Scénario | Résultat |
+| --- | --- |
+| Diagonales synthétiques dans les deux sens | Réussi |
+| Première page d’un PDF privé chargé en mémoire | 12 diagonales vérifiées. Le fichier reste en dehors du dépôt. |
+| Déplacement d’une extrémité et annulation, rotation d’image | Réussi |
+| Formatage, Clippy et tests Rust | 333 réussites, 0 échec, 1 diagnostic DOCX privé ignoré |
+| RustSec avec refus des paquets retirés | 0 vulnérabilité connue signalée, 6 avertissements de maintenance |
+
+Pour répéter le contrôle, exécuter `cargo test --locked --bin pdfnorris selected_diagonal -- --nocapture`. La variable facultative `PDFNORRIS_LINE_FIXTURE` permet de fournir un PDF local comportant au moins deux diagonales sur sa première page. Il s’agit d’un test de rendu automatisé de l’interface. La campagne de 469 PDF ci-dessous concerne uniquement la V1.17.
+
 ## V1.17 — Édition de texte · 13 décembre 2026
 
 Windows x64, Rust 1.99.1, application 1.0.17. Deux passages sur la même cohorte privée de 469 fichiers identifiés localement par SHA-256. La référence est le candidat local V1.17 avant la correction des opérateurs de texte. Elle inclut déjà les changements de regroupement et de saisie. Aucune mesure n’est attribuée rétroactivement à la V1.16.

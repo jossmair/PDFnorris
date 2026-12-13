@@ -6943,3 +6943,62 @@ fn localized_welcome_controls_fit_the_minimum_window() {
         }
     }
 }
+#[test]
+fn selected_diagonal_follows_the_segment_without_a_box() {
+    use pdfnorris::drawing::{Drawing, Kind};
+    let (ctx, mut app) = setup();
+    let private = std::env::var_os("PDFNORRIS_LINE_FIXTURE");
+    if let Some(path) = &private {
+        app.editor = Some(Editor::from_bytes(std::fs::read(path).unwrap()).unwrap());
+    }
+    let editor = app.editor.as_mut().unwrap();
+    let page = editor.info.pages[0].clone();
+    if private.is_none() {
+        for y in [80., 320.] {
+            editor
+                .add_drawing(
+                    0,
+                    Drawing::from_view(
+                        &page,
+                        Kind::Line,
+                        [100., 200.],
+                        [260., y],
+                        1.,
+                        [0.; 3],
+                        1,
+                        1,
+                    ),
+                )
+                .unwrap();
+        }
+    }
+    let items = editor.drawings(0).unwrap();
+    let mut checked = 0;
+    for item in items {
+        if item.drawing.kind != Kind::Line {
+            continue;
+        }
+        let ends = item.drawing.view_points(&page);
+        if (ends[0][0] - ends[1][0]).abs() < 4. || (ends[0][1] - ends[1][1]).abs() < 4. {
+            continue;
+        }
+        app.drawing.selected = vec![item];
+        app.drawing.page = 0;
+        app.zoom = 0.8;
+        let origin = Pos2::new(10., 20.);
+        let expected = [0, 1].map(|i| origin + Vec2::new(ends[i][0], ends[i][1]) * app.zoom);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let rect = Rect::from_min_size(origin, Vec2::splat(900.));
+            let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+            app.drawing_canvas(ui, 0, &page, rect, &response);
+        });
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::LineSegment{points,stroke} if *points==expected && stroke.color==icons::ACCENT)));
+        assert!(!output.shapes.iter().any(
+            |s| matches!(&s.shape,egui::Shape::Path(path) if path.closed && path.points.len()==4)
+        ));
+        output.textures_delta.clear();
+        checked += 1;
+    }
+    assert!(checked >= 2);
+    eprintln!("Verified {checked} diagonal selections");
+}

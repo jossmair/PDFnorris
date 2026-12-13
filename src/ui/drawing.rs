@@ -57,6 +57,14 @@ enum Action {
     Move,
     Corner(usize),
 }
+fn screen_line(d: &Drawing, page: &PageInfo, origin: Pos2, zoom: f32) -> [Pos2; 2] {
+    [0., 1.].map(|t| {
+        let [x, y] = d.at(t, 0.);
+        let [x, y] = page.user_to_view(x as f32, y as f32);
+        origin + Vec2::new(x, y) * zoom
+    })
+}
+
 fn bounds(d: &Drawing, p: &PageInfo) -> Rect {
     d.view_points(p).into_iter().fold(Rect::NOTHING, |r, p| {
         r.union(Rect::from_min_size(Pos2::new(p[0], p[1]), Vec2::ZERO))
@@ -957,18 +965,27 @@ impl App {
                     rect.min + group.min.to_vec2() * zoom,
                     rect.min + group.max.to_vec2() * zoom,
                 );
-                let handles = self
-                    .rotated_frame(page, &self.drawing_rotation_targets())
-                    .map_or_else(
-                        || marquee::corners(outline),
-                        |quad| quad.map(|point| rect.min + point.to_vec2() * zoom),
-                    );
-                let (active, angle) = marquee::rotation_handle(
-                    ui,
-                    egui::Id::new(("drawing-rotation", page)),
-                    handles,
-                    self.locale,
-                );
+                let id = egui::Id::new(("drawing-rotation", page));
+                let (active, angle) = if let [item] = self.drawing.selected.as_slice()
+                    && item.drawing.kind == Kind::Line
+                {
+                    let ends = screen_line(&item.drawing, p, rect.min, zoom);
+                    let [a, b] = ends;
+                    let anchor = if a.x > b.x || (a.x == b.x && a.y > b.y) {
+                        a
+                    } else {
+                        b
+                    };
+                    marquee::rotation_grip(ui, id, a.lerp(b, 0.5), anchor, &ends, self.locale)
+                } else {
+                    let handles = self
+                        .rotated_frame(page, &self.drawing_rotation_targets())
+                        .map_or_else(
+                            || marquee::corners(outline),
+                            |quad| quad.map(|point| rect.min + point.to_vec2() * zoom),
+                        );
+                    marquee::rotation_handle(ui, id, handles, self.locale)
+                };
                 if let Some(angle) = angle {
                     self.rotate_drawings(p, angle);
                     return;
@@ -1272,22 +1289,23 @@ impl App {
                     rect.min + r.max.to_vec2() * self.zoom,
                 )
                 .expand(3.);
-                let frame = self
-                    .rotated_frame(page, &self.drawing_rotation_targets())
-                    .filter(|_| self.drawing.drag.is_none())
-                    .map_or_else(
-                        || marquee::corners(r),
-                        |quad| quad.map(|point| rect.min + point.to_vec2() * zoom),
-                    );
-                marquee::quad_stroke(ui, frame, 1.);
-                let handles = if drawings.len() == 1 && drawings[0].kind == Kind::Line {
-                    drawings[0]
-                        .view_points(p)
-                        .into_iter()
-                        .map(|a| rect.min + Vec2::new(a[0], a[1]) * self.zoom)
-                        .collect::<Vec<_>>()
+                let handles = if let [line] = drawings.as_slice()
+                    && line.kind == Kind::Line
+                {
+                    let ends = screen_line(line, p, rect.min, zoom);
+                    ui.painter()
+                        .line_segment(ends, Stroke::new(1.5, icons::ACCENT));
+                    ends
                 } else {
-                    vec![frame[0], frame[2]]
+                    let frame = self
+                        .rotated_frame(page, &self.drawing_rotation_targets())
+                        .filter(|_| self.drawing.drag.is_none())
+                        .map_or_else(
+                            || marquee::corners(r),
+                            |quad| quad.map(|point| rect.min + point.to_vec2() * zoom),
+                        );
+                    marquee::quad_stroke(ui, frame, 1.);
+                    [frame[0], frame[2]]
                 };
                 for point in handles {
                     ui.painter().circle_filled(point, 4., Color32::WHITE);

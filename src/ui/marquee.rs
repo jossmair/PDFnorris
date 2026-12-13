@@ -124,6 +124,18 @@ pub(super) fn rotation_handle(
 ) -> (bool, Option<f32>) {
     let corner = outline[2];
     let center = outline[0].lerp(outline[2], 0.5);
+    let [a, b, c, d] = outline;
+    rotation_grip(ui, id, center, corner, &[a, b, c, d, a], locale)
+}
+
+pub(super) fn rotation_grip(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    center: Pos2,
+    corner: Pos2,
+    outline: &[Pos2],
+    locale: i18n::Locale,
+) -> (bool, Option<f32>) {
     let clip = ui.clip_rect();
     let offset = |end, limit| if end + 28. <= limit { 16. } else { -16. };
     let grip = corner
@@ -181,8 +193,10 @@ pub(super) fn rotation_handle(
     }
     if let Some(angle) = angle.filter(|_| response.dragged()) {
         let rotate = egui::emath::Rot2::from_angle(angle);
-        let mut points = outline.map(|p| center + rotate * (p - center)).to_vec();
-        points.push(points[0]);
+        let points = outline
+            .iter()
+            .map(|&p| center + rotate * (p - center))
+            .collect();
         painter.add(egui::Shape::line(points, Stroke::new(1.5, icons::ACCENT)));
     }
     let cancel_id = id.with("rotation-cancelled");
