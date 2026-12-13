@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "pdfnorris"
-version = "1.0.19"
+version = "1.0.20"
 dependencies = [
  "clipboard-win",
  "craft-print",

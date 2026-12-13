@@ -209,9 +209,6 @@ struct Drag {
     start: Pos2,
     source: Rect,
     current: Rect,
-    background: Option<raster::Background>,
-    texture: Option<egui::TextureHandle>,
-    page_size: Vec2,
     committed: bool,
     text_preview: Option<inline::Inline>,
 }

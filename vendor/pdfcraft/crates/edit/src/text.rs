@@ -80,6 +80,10 @@ pub struct TextLine {
     /// Right-to-left `/ActualText` already supplies typing order; glyph text still needs bidi
     /// recovery. Left-to-right ActualText (e.g. a Latin ligature) joins its line as usual.
     logical_order: bool,
+    /// Empty rows explicitly inserted before this line by the editor.
+    blank_before: usize,
+    moved_group: Option<i64>,
+    decoration: Option<(usize, [f64; 4], [f64; 4], f64)>,
     /// Some of the line's text is `/ActualText`, which is already in logical order: visual-order
     /// Indic recovery would scramble it.
     actual_text: bool,
@@ -93,6 +97,16 @@ impl TextLine {
     /// Origin of the source baseline in PDF user space, independent of font ascent/descent.
     pub fn baseline(&self) -> [f64; 2] {
         [self.origin.x, self.origin.baseline]
+    }
+
+    /// Native underline endpoints in user space and stroke thickness.
+    pub fn underline_segment(&self) -> Option<([f64; 4], f64)> {
+        self.decoration.map(|(_, _, rect, width)| (rect, width))
+    }
+
+    /// Standalone list marker positioned independently of the body.
+    pub fn is_list_marker(&self) -> bool {
+        matches!(self.text.trim(), "•" | "►" | "▪" | "◦" | "‣")
     }
 
     /// Leading used when a single source run wraps into additional rows.
@@ -1120,6 +1134,91 @@ fn interpret(
     out
 }
 
+fn move_id(op: &Op) -> Option<i64> {
+    if !op.is("DP") || op.name(0) != Some(b"PNMove") {
+        return None;
+    }
+    op.operands.get(1)?.as_dict()?.int(b"Group")
+}
+
+fn move_marker(id: i64) -> Op {
+    let mut props = Dict::new();
+    props.set(b"Group".to_vec(), Object::Int(id));
+    Op::new("DP", vec![Object::name("PNMove"), Object::Dict(props)])
+}
+
+// A native underline is often an isolated stroke after a text run. Avoid
+// paths with several segments, clipping paths, dashed lines and table rules.
+fn attach_underlines(ops: &[Op], lines: &mut [TextLine]) {
+    if lines.is_empty() || !ops.iter().any(|op| op.is("S")) {
+        return;
+    }
+    let mut state = (Matrix::IDENTITY, 1.0, Some([0.; 3]), true);
+    let mut stack = Vec::new();
+    let mut path = false;
+    let mut order: Vec<_> = (0..lines.len()).collect();
+    order.sort_unstable_by(|a, b| lines[*a].baseline()[1].total_cmp(&lines[*b].baseline()[1]));
+    for (i, op) in ops.iter().enumerate() {
+        match op.op.as_slice() {
+            b"q" if stack.len() < 1024 => stack.push(state),
+            b"q" => return,
+            b"Q" => {
+                let Some(saved) = stack.pop() else { return };
+                state = saved;
+            }
+            b"cm" => {
+                if let Some(m) = op.nums::<6>() {
+                    state.0 = Matrix(m).then(&state.0);
+                }
+            }
+            b"w" => state.1 = op.num(0).unwrap_or_default(),
+            b"RG" => state.2 = op.nums::<3>(),
+            b"G" => state.2 = op.num(0).map(|g| [g; 3]),
+            b"CS" | b"SC" | b"SCN" | b"K" => state.2 = None,
+            b"d" => state.3 = matches!(op.operands.first(), Some(Object::Array(a)) if a.is_empty()),
+            b"gs" => state.3 = false,
+            b"S" | b"s" | b"n" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" => path = false,
+            b"l" | b"re" | b"c" | b"v" | b"y" => path = true,
+            b"m" if !path => {
+                path = true;
+                let Some([m, l, paint]) = ops.get(i..i + 3) else { continue };
+                if !state.3 || !l.is("l") || !paint.is("S") {
+                    continue;
+                }
+                let (Some([x, y]), Some([u, v]), Some(rgb), Some(inv)) = (m.nums::<2>(), l.nums::<2>(), state.2, state.0.invert()) else { continue };
+                let (a, b) = state.0.apply(x, y);
+                let (c, d) = state.0.apply(u, v);
+                let width = state.1 * state.0.0[2].hypot(state.0.0[3]);
+                if (b - d).abs() > 0.12 || width <= 0. || !width.is_finite() {
+                    continue;
+                }
+                let at = order.partition_point(|j| lines[*j].baseline()[1].total_cmp(&b).is_lt());
+                let mut candidates = order[at..(at + 48).min(order.len())].iter().copied().filter(|j| {
+                    let t = &lines[*j];
+                    let em = t.size;
+                    let drop = t.baseline()[1] - b;
+                    !t.editor_paragraph
+                        && t.origin.state.render_mode == 0
+                        && t.rotation().abs() < 0.1
+                        && (em * 0.035..=em * 0.22).contains(&drop)
+                        && width <= em * 0.12
+                        && (a.min(c) - t.rect[0]).abs() < em * 0.18
+                        && (a.max(c) - t.rect[2]).abs() < em * 0.35
+                        && (a - c).abs() > em
+                        && rgb.iter().zip(t.color).all(|(x, y)| (x - y).abs() < 0.04)
+                });
+                if let Some(j) = candidates.next()
+                    && candidates.next().is_none()
+                {
+                    let [aa, bb, cc, dd, _, _] = inv.0;
+                    lines[j].decoration = Some((i, [aa, bb, cc, dd], [a, b, c, d], width));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The lines of text on a page (0-based), in content order.
 pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditError> {
     let p = page_dict(doc, page)?;
@@ -1136,6 +1235,7 @@ pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditErro
     let shown = interpret(doc, &ops, &fonts_res, &mut cache, &mut carry, None, Some(&properties));
     let mut last: Option<(usize, Pen)> = None; // the stream piece and where its last run ended
     for mut s in shown {
+        let moved_group = s.op.checked_sub(1).and_then(|i| ops.get(i)).and_then(move_id);
         // A single RTL glyph's ActualText (e.g. lam-alef) is an inline ligature, not a
         // separate logical line. Put its letters into visual order before joining the
         // surrounding glyphs; the completed line is recovered to typing order below.
@@ -1151,6 +1251,7 @@ pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditErro
             let bt = pen.bt;
             let (near, gap) = pen.continues(&s, if bt == s.bt { 3.0 } else { 1.5 });
             piece == si
+                && lines.last().is_some_and(|l| l.moved_group == moved_group)
                 && lines.last().is_some_and(|l| l.scope == s.scope && l.logical_order == s.logical_order)
                 && (bt == s.bt || lines.last().is_some_and(|l| compatible_word(l, &s)))
                 && (s.text.trim().is_empty() || lines.last().is_some_and(|l| same_font(l, &s.font, s.face.as_deref())))
@@ -1159,6 +1260,8 @@ pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditErro
                         (s.size - l.size).abs() < 0.01 && s.bold == l.bold && s.italic == l.italic && fill_color(&s.state.fill) == l.color
                     }))
                 && near
+                // Keep a bullet's tab stop even when the body uses the same face.
+                && !(gap > pen.size * 0.45 && gap < pen.size * 1.5 && lines.last().is_some_and(TextLine::is_list_marker))
                 // An OCR layer is one text object over the whole scan: its words continue a line
                 // only across a word space, not across a table cell or a tab stop.
                 && (s.state.render_mode != 3 || gap < pen.size * 0.6)
@@ -1219,6 +1322,16 @@ pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditErro
                     .and_then(Object::as_dict)
                     .is_some_and(|d| d.get(b"PNText").is_some()),
                 logical_order: s.logical_order,
+                moved_group,
+                decoration: None,
+                blank_before: s
+                    .bt_op
+                    .checked_sub(1)
+                    .and_then(|i| ops.get(i))
+                    .filter(|op| op.is("DP") && op.name(0) == Some(b"PNContinuation"))
+                    .and_then(|op| op.operands.get(1)?.as_dict()?.int(b"BlankRows"))
+                    .filter(|n| (1..=64).contains(n))
+                    .unwrap_or_default() as usize,
                 actual_text: s.actual_text,
                 clips: s.state.render_mode >= 4,
                 ops: std::iter::once(s.op).chain(s.extra_ops.iter().copied()).collect(),
@@ -1237,6 +1350,7 @@ pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditErro
         }
         last = Some((si, Pen::after(&s)));
     }
+    attach_underlines(&ops, &mut lines);
     // Content streams draw right-to-left lines in visual order; the editor works in typing order.
     for l in lines.iter_mut().filter(|l| !l.logical_order) {
         // A visual-order Indic font draws pre-base vowel signs before their consonant.
@@ -1311,6 +1425,9 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
             scope: s.scope,
             editor_paragraph: false,
             logical_order: s.logical_order,
+            moved_group: None,
+            decoration: None,
+            blank_before: 0,
             actual_text: s.actual_text,
             clips: s.state.render_mode >= 4,
             ops: std::iter::once(s.op).chain(s.extra_ops.iter().copied()).collect(),
@@ -2203,6 +2320,13 @@ pub fn clear_blocks(doc: &mut Document, page: usize, selected: &[usize]) -> Resu
         replacement.push(Op::new("TJ", vec![Object::Array(vec![pdfcraft_content::num(adjustment)])]));
         patches.insert(s.op, replacement);
     }
+    for line in targets {
+        if let Some((i, ..)) = line.decoration {
+            for op in i..i + 3 {
+                patches.insert(op, Vec::new());
+            }
+        }
+    }
     let data =
         splice(&pieces, &ops, |i| if in_scope(i) { (Vec::new(), false) } else { patches.remove(&i).map_or((Vec::new(), true), |v| (v, false)) });
     let contents = rewritten_contents(doc, &streams, data);
@@ -2682,7 +2806,8 @@ fn correct_native_run(
                 let right = line.rect[0] + width * x_scale;
                 // Multi-line edits must stay within the paragraph; otherwise let
                 // the normal layout engine wrap the new text.
-                if (block.rows.len() > 1 && right > block.rect[2] + 0.5)
+                let can_fit = (block.rect[2] - line.rect[0]) >= width * x_scale * 0.92 && draft.len() > original.len();
+                if ((block.rows.len() > 1 || can_fit) && right > block.rect[2] + 0.5)
                     || x_scale <= 0.
                     || !right.is_finite()
                     || right > (page.crop(doc)[2] - 36.).max(block.rect[2]) + 0.5
@@ -2900,6 +3025,52 @@ fn rewrite_block_from(
         t * o_state.scale * k
     };
     // A turned single line grows to fit, up to where its baseline reaches the page's margin.
+    // Match the styled paragraph path for a simple, single source line.
+    let mut tighten = 0.0;
+    let fit = if reuse
+        && upright
+        && !rtl
+        && !b.invisible
+        && members.len() == 1
+        && *style == BlockStyle::default()
+        && text.chars().count() > b.editor_text.chars().count()
+        && !text.contains('\n')
+    {
+        let needed = advance(&text);
+        let room = b.rect[2] - b.rect[0];
+        if needed > room + 0.5 && room >= needed * 0.92 {
+            room / needed
+        } else if needed * 0.92 > room
+            && o_state.char_spacing >= 0.0
+            && text.chars().all(|c| c.is_ascii() || c.is_alphabetic())
+            && let Some(m) = metrics.as_ref()
+        {
+            // Recover a small amount of tracking before forcing another
+            // line. Measure actual encoded glyphs, including positioned spaces.
+            let step = |tc| source_width(m, &text, size, space, tc, o_state.word_spacing) * o_state.scale * k;
+            let unit = needed - step(o_state.char_spacing - 1.0);
+            let reduction = (needed - room / 0.92) / unit;
+            if reduction > 0.0 && reduction <= size * 0.02 {
+                tighten = reduction;
+                0.92
+            } else {
+                1.0
+            }
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
+    let advance = |s: &str| {
+        if tighten > 0.0
+            && let Some(m) = metrics.as_ref()
+        {
+            source_width(m, s, size, space, o_state.char_spacing - tighten, o_state.word_spacing) * o_state.scale * k * fit
+        } else {
+            advance(s) * fit
+        }
+    };
     let width = if !upright && style.width.is_none() && members.len() == 1 {
         let crop = p.crop(doc);
         let (x0, y0) = (first.origin.x + dx, first.origin.baseline + dy);
@@ -2980,6 +3151,8 @@ fn rewrite_block_from(
     }
     block_ops.push(Op::new("BT", vec![]));
     let mut state = o_state.clone();
+    state.scale *= fit;
+    state.char_spacing -= tighten;
     state.word_spacing = 0.0;
     // The font the next run is shown in: the one the BT sets, until a run of another fallback subset.
     let mut shown_font = show_font.clone();
@@ -3037,7 +3210,7 @@ fn rewrite_block_from(
         for piece in pieces {
             if let Some(metrics) = metrics.as_ref().filter(|_| reuse) {
                 let indic_piece = if metrics.visual_order { crate::indic::to_visual(piece) } else { piece.to_owned() };
-                block_ops.extend(source_show(metrics, &indic_piece, size, space, o_state.char_spacing, tw)?);
+                block_ops.extend(source_show(metrics, &indic_piece, size, space, state.char_spacing, tw)?);
             } else {
                 for (font, bytes) in encode(piece).ok_or_else(|| EditError::Invalid(format!("\"{line}\" can't be shown")))? {
                     if font != shown_font {
@@ -3228,10 +3401,14 @@ fn vertical_encoding(doc: &Document, font: &Dict) -> Result<bool, EditError> {
     Err(EditError::Invalid("the text encoding is nested too deeply".into()))
 }
 
-/// Translate paragraphs together without re-encoding glyphs, changing fonts or reflowing.
-/// Numeric TJ offsets and text rise temporarily move each selected show operation, then
-/// restore both advances and rise. The PDF reader advances the original glyph bytes itself:
-/// no approximate font metrics are used to position following, unselected text (§9.4.4).
+// Logical lines include /ActualText boundaries for deletion and rewriting.
+// Moving or resizing keeps the marked-content scope intact. The boundaries
+// may even sit outside BT/ET. Only discard those markers from the work list,
+// so an unhandled glyph operator still fails the completeness check.
+fn keep_text_placement_ops(selected: &mut std::collections::BTreeSet<usize>, ops: &[Op]) {
+    selected.retain(|&i| !ops.get(i).is_some_and(|op| op.is("BDC") || op.is("EMC")));
+}
+
 pub(crate) fn resize_blocks(doc: &mut Document, page: usize, indexes: &[usize], transform: Matrix) -> Result<(), EditError> {
     if indexes.is_empty() {
         return Ok(());
@@ -3255,6 +3432,7 @@ pub(crate) fn resize_blocks(doc: &mut Document, page: usize, indexes: &[usize], 
     selected.extend(coincident_ops(&lines, &members));
     let pieces = Pieces::join(&streams.iter().map(|(_, bytes)| bytes.as_slice()).collect::<Vec<_>>());
     let ops = pieces.parse().ops;
+    keep_text_placement_ops(&mut selected, &ops);
     let mut matrix = Matrix::IDENTITY;
     let mut clip_or_complex = false;
     let mut stack = Vec::new();
@@ -3314,6 +3492,10 @@ pub(crate) fn resize_blocks(doc: &mut Document, page: usize, indexes: &[usize], 
     Ok(())
 }
 
+/// Translate paragraphs together without re-encoding glyphs, changing fonts or reflowing.
+/// Numeric TJ offsets and text rise temporarily move each selected show operation, then
+/// restore both advances and rise. The PDF reader advances the original glyph bytes itself:
+/// no approximate font metrics are used to position following, unselected text (§9.4.4).
 pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize], offset: [f64; 2]) -> Result<(), EditError> {
     if indexes.is_empty() {
         return Ok(());
@@ -3339,7 +3521,18 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
     let fonts = res.get(b"Font").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     let pieces = Pieces::join(&streams.iter().map(|(_, d)| d.as_slice()).collect::<Vec<_>>());
     let ops = pieces.parse().ops;
+    keep_text_placement_ops(&mut selected, &ops);
     let shown = interpret(doc, &ops, &fonts, &mut HashMap::new(), &mut Carry::new(), None, None);
+    let mut owners = HashMap::new();
+    let mut next = ops.iter().filter_map(move_id).max().unwrap_or(0);
+    for index in indexes {
+        next = next.saturating_add(1);
+        for j in &blocks[*index].lines {
+            for op in &lines[*j].ops {
+                owners.insert(*op, next);
+            }
+        }
+    }
     let mut patches = HashMap::new();
     // Keep full precision: a tiny rounded text-space change can be magnified by a CTM,
     // and restoring rise/spacing must not alter following unselected text.
@@ -3395,6 +3588,9 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
         if shift != 0.0 {
             replacement.push(Op::new("TJ", vec![Object::Array(vec![n(shift)])]));
         }
+        if let Some(id) = owners.get(&s.op) {
+            replacement.push(move_marker(*id));
+        }
         replacement.push(show);
         if shift != 0.0 {
             replacement.push(Op::new("TJ", vec![Object::Array(vec![n(-shift)])]));
@@ -3406,6 +3602,17 @@ pub(crate) fn translate_blocks(doc: &mut Document, page: usize, indexes: &[usize
     }
     if patches.len() != selected.len() {
         return Err(EditError::Invalid("a selected text operation cannot be moved".into()));
+    }
+    for line in targets {
+        if let Some((i, [a, b, c, d], ..)) = line.decoration {
+            for index in [i, i + 1] {
+                let mut op = ops[index].clone();
+                if let Some([x, y]) = op.nums::<2>() {
+                    op.operands = vec![n(x + a * offset[0] + c * offset[1]), n(y + b * offset[0] + d * offset[1])];
+                    patches.insert(index, vec![op]);
+                }
+            }
+        }
     }
     let data = splice(&pieces, &ops, |i| patches.remove(&i).map_or((Vec::new(), true), |v| (v, false)));
     let contents = rewritten_contents(doc, &streams, data);

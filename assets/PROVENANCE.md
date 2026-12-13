@@ -8,7 +8,7 @@
 
 ## Ressources incorporées au logiciel
 
-- `pdfnorris.svg`, `pdfnorris.png` et `pdfnorris.ico` : icône orange du logiciel. Le fichier ICO est incorporé à l’exécutable par `build.rs` ; les formats PNG et ICO sont générés par `examples/app_icon.rs`.
+- Le PNG transparent `pdfnorris.png` au chapeau de shérif a été fourni par le propriétaire du projet. `examples/app_icon.rs` produit `pdfnorris-ui.png` et les neuf tailles de `pdfnorris.ico` pour Windows. Le SVG précédent reste archivé.
 - `pdfnorris-welcome.png` : visuel d’accueil fourni pour l’application, conservé avec sa transparence.
 - `icons/*.svg` : 58 pictogrammes vectoriels redessinés pour PDFnorris sur une grille de 32 unités. La palette orange et anthracite utilise des reflets et une ombre courte. Les zones de filtre sont explicites pour préserver les traits horizontaux.
 

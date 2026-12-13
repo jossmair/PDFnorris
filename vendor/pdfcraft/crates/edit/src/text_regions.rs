@@ -73,7 +73,7 @@ fn group_layout(lines: &[TextLine], mixed: bool, rejoin_native: bool, separate_s
                 // OCR words (invisible text over a scan) join only across a word space: a wider gap
                 // is a table cell or a tab stop, which a rewrite would close up.
                 let scanned = !mixed || (invisible(prev) == invisible(line) && (!invisible(line) || gap < prev.size.max(line.size) * 0.6));
-                scanned
+                scanned && prev.moved_group == line.moved_group
                 && (mixed || same_style(prev, line))
                 && same_plane(prev, line)
                 && (baseline(prev) - baseline(line)).abs() < prev.size.min(line.size) * 0.2
@@ -110,11 +110,26 @@ fn group_layout(lines: &[TextLine], mixed: bool, rejoin_native: bool, separate_s
         let joins = blocks.last().is_some_and(|block| {
             let Some(prev_row) = block.rows.last() else { return false };
             let Some(prev) = prev_row.first().and_then(|i| lines.get(*i)) else { return false };
+            if prev.moved_group != first.moved_group {
+                return false;
+            }
             let Some(pr) = frame_row_rect(prev_row, lines) else { return false };
             let gap = prev.frame_origin().1 - first.frame_origin().1;
             let tol = prev.size.max(first.size).max(1.0);
             let aligned =
                 (pr[0] - frame[0]).abs() < tol || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol || (pr[2] - frame[2]).abs() < tol;
+            // A wrapped bullet aligns with the body, not the marker.
+            let hanging = mixed
+                && prev.is_list_marker()
+                && gap < tol * 1.6
+                && prev_row
+                    .get(1)
+                    .and_then(|j| lines.get(*j))
+                    .is_some_and(|body| (body.frame_rect()[0] - frame[0]).abs() < tol * 0.25 && same_style(body, first));
+            if mixed && first.blank_before > 0 {
+                let step = gap / (first.blank_before + 1) as f64;
+                return same_plane(prev, first) && aligned && !invisible(first) && !invisible(prev) && (tol * 0.5..=tol * 3.).contains(&step);
+            }
             // A well-separated heading starts a section. Keep its following instructions
             // together, but don't reflow the next section when an answer grows.
             let section_break = separate_sections
@@ -133,7 +148,7 @@ fn group_layout(lines: &[TextLine], mixed: bool, rejoin_native: bool, separate_s
                 && (mixed || same_style(prev, first))
                 && same_plane(prev, first)
                 && ((mixed && prev.editor_paragraph && first.editor_paragraph)
-                    || (aligned
+                    || ((aligned || hanging)
                         && first.size.min(prev.size) >= first.size.max(prev.size) * 0.4
                         && gap > first.size.min(prev.size) * 0.8
                         && gap < first.size.max(prev.size) * 2.5))
@@ -158,6 +173,12 @@ fn group_layout(lines: &[TextLine], mixed: bool, rejoin_native: bool, separate_s
         let Some(block) = blocks.last_mut() else { continue };
         let mut row_text = String::new();
         if !block.rows.is_empty() {
+            if mixed {
+                for _ in 0..first.blank_before {
+                    block.rows.push(Vec::new());
+                    block.editor_text.push('\n');
+                }
+            }
             block.editor_text.push('\n');
         }
         for &index in &row {
@@ -617,6 +638,108 @@ pub(super) fn rewrite_styled_block_extra(
     let mut row_start = 0;
     let mut row = Vec::new();
     let mut row_width = 0.0;
+    let plain = data.is_none() && extras.is_empty() && BlockStyle { ranges: Vec::new(), ..style.clone() } == BlockStyle::default();
+    // A small insertion can otherwise push the final word onto a new line,
+    // moving every following baseline. Fit only the affected explicit row.
+    // Preserve font size, and never condense by more than eight percent.
+    let mut fits = HashMap::new();
+    if plain
+        && first.upright()
+        && !block.invisible
+        && draft.len() > block.editor_text.len()
+        && !pdfcraft_fonts::source_shaping::required(draft)
+        && draft.split('\n').count() == block.rows.len()
+    {
+        let original: Vec<_> = block.editor_text.split('\n').collect();
+        let mut start = 0;
+        let mut breaks = Vec::new();
+        for (i, items) in chars.split(|v| v.0 == '\n').enumerate() {
+            breaks.push(start..start + items.len());
+            start += items.len() + 1;
+            if i >= block.rows.len() {
+                break;
+            }
+        }
+        // Only move an inherited break within a continuous sentence. A new
+        // hard return, a heading, or an indented list must stay independent.
+        if original.len() == block.rows.len() && breaks.len() == original.len() {
+            for (i, pair) in breaks.windows(2).enumerate() {
+                let upper = &pair[0];
+                let lower = &pair[1];
+                let Some(a) = block.rows[i].first().and_then(|j| lines.get(*j)) else { continue };
+                let Some(b) = block.rows[i + 1].first().and_then(|j| lines.get(*j)) else { continue };
+                if upper.len() <= original[i].chars().count()
+                    || upper.len() > 4096
+                    || lower.is_empty()
+                    || !chars[lower.clone()].iter().map(|t| t.0).eq(original[i + 1].chars())
+                    || !chars[lower.start].0.is_lowercase()
+                    || !original[i].ends_with(char::is_alphabetic)
+                    || !chars[upper.end - 1].0.is_alphabetic()
+                    || !original[i].chars().rev().take(3).eq(chars[upper.clone()].iter().rev().take(3).map(|v| v.0))
+                    || !a.upright()
+                    || !b.upright()
+                    || a.font != b.font
+                    || a.color != b.color
+                    || (a.size - b.size).abs() > 0.1
+                    || (a.rect[0] - b.rect[0]).abs() > a.size * 0.5
+                    || !(0.85..=1.6).contains(&((a.origin.baseline - b.origin.baseline) / a.size.max(0.1)))
+                    || chars[upper.clone()].iter().any(|v| v.2 != a.font)
+                {
+                    continue;
+                }
+                let room = block.rect[2] - a.rect[0];
+                let mut top = measure(&chars[upper.clone()])?;
+                if top * 0.92 <= room {
+                    continue;
+                }
+                let mut bottom = measure(&chars[lower.clone()])?;
+                let mut cut = None;
+                for j in (upper.start + 1..upper.end).rev() {
+                    let step = advance(&chars[j]);
+                    top -= step;
+                    bottom += step;
+                    if bottom * 0.92 > block.rect[2] - b.rect[0] {
+                        break;
+                    }
+                    if chars[j].0 == ' ' && top <= room && chars[j - 1].0.is_alphabetic() && chars.get(j + 1).is_some_and(|v| v.0.is_alphabetic()) {
+                        cut = Some(j);
+                        break;
+                    }
+                }
+                if let Some(j) = cut {
+                    chars.swap(j, upper.end);
+                    break;
+                }
+            }
+        }
+        let mut start = 0;
+        for ((items, old), indices) in chars.split(|v| v.0 == '\n').zip(original).zip(&block.rows) {
+            if items.len() > old.chars().count()
+                && let Some(rect) = row_rect(indices, lines)
+            {
+                let room = block.rect[2] - rect[0];
+                let needed = measure(items)?;
+                if needed > room + 0.5 && room >= needed * 0.92 {
+                    fits.insert(start, (needed, room / needed, 0.0));
+                } else if needed * 0.92 > room
+                    && let Some(item) = items.first()
+                    && items.iter().all(|v| v.1 == item.1 && v.2 == item.2 && (v.0.is_ascii() || v.0.is_alphabetic()))
+                    && let Some(source) = lines.get(item.1)
+                    && source.origin.state.char_spacing >= 0.0
+                    && let Some(m) = metrics.get(&item.2)
+                {
+                    let size = size_of(source, item.1);
+                    let single = items.iter().all(|v| v.0 == ' ' || m.encode(&v.0.to_string()).is_some_and(|b| m.codes(&b).len() == 1));
+                    let unit = items.len() as f64 * source.origin.state.scale * across(source) * calibration.get(&item.1).copied().unwrap_or(1.0);
+                    let reduction = (needed - room / 0.92) / unit;
+                    if single && reduction > 0.0 && reduction <= size * 0.02 {
+                        fits.insert(start, (needed, 0.92, reduction));
+                    }
+                }
+            }
+            start += items.len() + 1;
+        }
+    }
     // Wrap at word boundaries, retaining explicit source row breaks and whitespace.
     let mut at = 0;
     while at < chars.len() {
@@ -641,7 +764,7 @@ pub(super) fn rewrite_styled_block_extra(
         }
         let word = chars.get(at..end).unwrap_or_default();
         let w = measure(word)?;
-        if !row.is_empty() && !item.0.is_whitespace() && row_width + w > width + 0.5 {
+        if !row.is_empty() && !item.0.is_whitespace() && row_width + w > fits.get(&row_start).map_or(width, |fit| fit.0) + 0.5 {
             while row.last().is_some_and(|c: &(char, usize, String)| c.0.is_whitespace()) {
                 row.pop();
             }
@@ -663,12 +786,20 @@ pub(super) fn rewrite_styled_block_extra(
     let ops = pieces.parse().ops;
     // A row the edit doesn't reach keeps its source operators, so its kerning, TJ word gaps and
     // glyph widths stay exactly as they were instead of being rebuilt from the text state.
-    let plain = data.is_none() && extras.is_empty() && BlockStyle { ranges: Vec::new(), ..style.clone() } == BlockStyle::default();
     let mut kept = if plain {
         untouched_rows(block, draft, &row_ranges).into_iter().zip(&rows).map(|(same, row)| same && row.iter().all(|c| c.1 < source_count)).collect()
     } else {
         vec![false; rows.len()]
     };
+    // Appending needs one insertion point. Keep the earlier rows native
+    // instead of falling back to rebuilding the entire paragraph.
+    if plain
+        && rows.len() > block.rows.len()
+        && kept.iter().take(block.rows.len()).all(|k| *k)
+        && let Some(last) = block.rows.iter().rposition(|r| !r.is_empty())
+    {
+        kept[last] = false;
+    }
     let kept_lines: std::collections::HashSet<usize> =
         kept.iter().enumerate().filter(|(_, k)| **k).filter_map(|(r, _)| block.rows.get(r)).flatten().copied().collect();
     let rewritten: Vec<&TextLine> = block.lines.iter().filter(|i| !kept_lines.contains(i)).filter_map(|i| lines.get(*i)).collect();
@@ -794,6 +925,7 @@ pub(super) fn rewrite_styled_block_extra(
             .unwrap_or_else(|| first.wrap_leading())
     };
     let logical_baseline = |line: &TextLine| line.origin.baseline - if data.is_some() { line.origin.state.rise * line.origin.k } else { 0.0 };
+    let list = block.lines.iter().any(|i| lines.get(*i).is_some_and(TextLine::is_list_marker));
     let mut baseline = logical_baseline(first);
     for (row_index, row) in rows.iter().enumerate() {
         let anchor = block.rows.get(row_index).and_then(|r| r.first()).and_then(|i| lines.get(*i));
@@ -807,9 +939,21 @@ pub(super) fn rewrite_styled_block_extra(
             continue;
         }
         let w = measured.get(row_index).copied().unwrap_or(0.0);
+        let (fit, tighten) = row_ranges
+            .get(row_index)
+            .and_then(|r| fits.get(&r.start))
+            .filter(|(needed, _, _)| (w - needed).abs() < 0.01)
+            .map_or((1.0, 0.0), |fit| (fit.1, fit.2));
+        let w =
+            if tighten > 0.0 { block.rect[2] - block.rows.get(row_index).and_then(|r| row_rect(r, lines)).unwrap_or(block.rect)[0] } else { w * fit };
         let align = style.align.unwrap_or(if centered { crate::added::Align::Center } else { crate::added::Align::Left });
-        let original_rect = block.rows.get(row_index).and_then(|row| row_rect(row, lines)).unwrap_or(block.rect);
-        let left = if style.width.is_none() && style.align.is_none() { original_rect[0] } else { block.rect[0] };
+        let original_rect = block
+            .rows
+            .get(row_index)
+            .and_then(|row| row_rect(row, lines))
+            .or_else(|| block.rows.last().and_then(|r| row_rect(r, lines)))
+            .unwrap_or(block.rect);
+        let left = if (style.width.is_none() || list) && style.align.is_none() { original_rect[0] } else { block.rect[0] };
         let available = if style.width.is_none() && style.align.is_none() { original_rect[2] - original_rect[0] } else { width };
         let mut x = left
             + match align {
@@ -817,23 +961,15 @@ pub(super) fn rewrite_styled_block_extra(
                 crate::added::Align::Right => available - w,
                 _ => 0.0,
             };
-        // An extra row must not print over an independent line below this
-        // paragraph. Compare baselines, not full font boxes (which overlap
-        // even at normal leading). Ignore existing neighbours on other columns.
-        if plain
-            && row_index >= block.rows.len()
-            && w > 0.0
-            && first.upright()
-            && lines[..source_count].iter().any(|other| {
-                other.upright()
-                    && !invisible(other)
-                    && other.origin.baseline < block.rect[1]
-                    && (other.origin.baseline - baseline).abs() < 0.8 * first.size.min(other.size)
-                    && other.rect[0] < x + w
-                    && other.rect[2] > x
-            })
-        {
-            return Err(EditError::Invalid("new row overlaps adjacent text".into()));
+        // A blank line paints no glyph. Keep its count on the following
+        // text object without adding invisible characters to extracted text.
+        if plain && !row.is_empty() {
+            let blank = rows[..row_index].iter().rev().take_while(|r| r.is_empty()).count();
+            if (1..=64).contains(&blank) && blank < row_index {
+                let mut properties = Dict::new();
+                properties.set(b"BlankRows".to_vec(), Object::Int(blank as i64));
+                block_ops.push(Op::new("DP", vec![Object::name("PNContinuation"), Object::Dict(properties)]));
+            }
         }
         let mut pos = 0;
         while pos < row.len() {
@@ -846,6 +982,9 @@ pub(super) fn rewrite_styled_block_extra(
             let segment = row.get(pos..end).unwrap_or_default();
             let string: String = segment.iter().map(|c| c.0).collect();
             let m = metrics.get(&item.2).ok_or_else(|| EditError::Invalid("the paragraph font is missing".into()))?;
+            if style.align.is_none() && pos > 0 && row.get(pos - 1).and_then(|v| lines.get(v.1)).is_some_and(TextLine::is_list_marker) {
+                x = x.max(source.rect[0]);
+            }
             let mut state = source.origin.state.clone();
             state.font = Some((item.2.clone(), size_of(source, item.1)));
             if let Some(c) = overrides.get(&item.1).and_then(|r| r.char_spacing).or(style.char_spacing) {
@@ -855,7 +994,8 @@ pub(super) fn rewrite_styled_block_extra(
                 state.scale = (s / 100.0).clamp(0.1, 10.0);
             }
             if !shaped_runs.contains_key(&(row_index, pos)) {
-                state.scale *= calibration.get(&item.1).copied().unwrap_or(1.0);
+                state.char_spacing -= tighten;
+                state.scale *= fit * calibration.get(&item.1).copied().unwrap_or(1.0);
             }
             if let Some([r, g, b]) = overrides.get(&item.1).and_then(|r| r.color).or(style.color) {
                 state.fill = vec![Op::new("rg", vec![n(r), n(g), n(b)])];
@@ -882,7 +1022,7 @@ pub(super) fn rewrite_styled_block_extra(
                     Op::new("Q", vec![]),
                 ]);
             }
-            let mut segment_width = segment_advances.get(&(row_index, pos)).copied().unwrap_or(0.0);
+            let mut segment_width = if tighten > 0.0 { w } else { fit * segment_advances.get(&(row_index, pos)).copied().unwrap_or(0.0) };
             if let Some((_, shaped, _)) = shaped_runs.get(&(row_index, pos)) {
                 let resource = glyph_resources.get(&(row_index, pos)).ok_or_else(|| EditError::Invalid("shaped font is missing".into()))?;
                 let mut properties = Dict::new();
@@ -913,6 +1053,9 @@ pub(super) fn rewrite_styled_block_extra(
                 block_ops.push(Op::new("BT", vec![]));
                 block_ops.extend(state.ops());
                 block_ops.push(Op::new("Tm", tm.iter().map(|v| n(*v)).collect()));
+                if let Some(id) = first.moved_group {
+                    block_ops.push(super::move_marker(id));
+                }
                 block_ops.extend(source_show(
                     m,
                     &string,

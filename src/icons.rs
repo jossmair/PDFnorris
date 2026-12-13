@@ -169,9 +169,30 @@ impl Icon {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label)
         }
     }
-    fn source(self) -> egui::ImageSource<'static> {
+    fn source(self, ctx: &egui::Context) -> egui::ImageSource<'static> {
         match self {
-            Self::Brand => egui::include_image!("../assets/pdfnorris.svg"),
+            Self::Brand => {
+                // The title bar is drawn on the first frame. Decode this small
+                // bundled image synchronously once per context, outside the data lock.
+                let key = egui::Id::new("pdfnorris-brand-texture");
+                let handle = ctx
+                    .data(|d| d.get_temp::<egui::TextureHandle>(key))
+                    .unwrap_or_else(|| {
+                        let rgba =
+                            image::load_from_memory(include_bytes!("../assets/pdfnorris-ui.png"))
+                                .expect("bundled PDFnorris icon")
+                                .into_rgba8();
+                        let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                            [rgba.width() as usize, rgba.height() as usize],
+                            rgba.as_raw(),
+                        );
+                        let handle =
+                            ctx.load_texture("PDFnorris", pixels, egui::TextureOptions::LINEAR);
+                        ctx.data_mut(|d| d.insert_temp(key, handle.clone()));
+                        handle
+                    });
+                egui::ImageSource::Texture((&handle).into())
+            }
             Self::Move => egui::include_image!("../assets/icons/move.svg"),
             Self::Open => egui::include_image!("../assets/icons/open.svg"),
             Self::Save => egui::include_image!("../assets/icons/save.svg"),
@@ -291,7 +312,7 @@ pub fn apply_hand_cursor(ctx: &egui::Context) {
 }
 
 pub fn draw(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
-    let image = egui::Image::new(icon.source()).fit_to_exact_size(r.size());
+    let image = egui::Image::new(icon.source(p.ctx())).fit_to_exact_size(r.size());
     if let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(p.ctx(), r.size()) {
         let tint = if color == Color32::from_gray(170) {
             Color32::from_white_alpha(70)
@@ -437,7 +458,7 @@ pub fn small(ui: &mut egui::Ui, icon: Icon, label: &str) -> Response {
 mod tests {
     use super::*;
     #[test]
-    fn every_svg_pictogram_renders_at_high_resolution() {
+    fn every_pictogram_renders_at_high_resolution() {
         let ctx = egui::Context::default();
         egui_extras::install_image_loaders(&ctx);
         for icon in [
@@ -502,11 +523,11 @@ mod tests {
             Icon::Globe,
             Icon::Thumbnails,
         ] {
-            let loaded = egui::Image::new(icon.source())
+            let loaded = egui::Image::new(icon.source(&ctx))
                 .fit_to_exact_size(Vec2::splat(96.))
                 .load_for_size(&ctx, Vec2::splat(96.));
             let Ok(egui::load::TexturePoll::Ready { texture }) = loaded else {
-                panic!("SVG could not render: {icon:?}")
+                panic!("Icon could not render: {icon:?}")
             };
             // SizedTexture.size is the SVG's intrinsic 32pt size. Verify the
             // uploaded pixel buffer, which must use the requested resolution.

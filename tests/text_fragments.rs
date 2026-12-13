@@ -295,21 +295,65 @@ fn longer_edits_preserve_positioned_words_before_and_after_the_change() {
 }
 
 #[test]
-fn a_new_row_cannot_cover_an_independent_question() {
+fn overflow_is_allowed_and_preserves_the_next_question() {
     let mut e=source(b"BT /F1 12 Tf 50 500 Td (Une consigne assez longue) Tj ET BT /F1 12 Tf 72 481 Td (Suite) Tj ET");
     assert_eq!(e.blocks(0).unwrap().len(), 2);
     let before = e.bytes.clone();
-    let result = e.rewrite(
-        0,
-        0,
-        Some("Une consigne\nassez longue"),
-        &Default::default(),
-    );
-    assert!(result.unwrap_err().contains("recouvrirait"));
+    let draft = "Une consigne\nassez longue";
+    e.rewrite(0, 0, Some(draft), &Default::default()).unwrap();
+    e.undo().unwrap();
     assert_eq!(e.bytes, before);
-    assert!(!e.can_undo());
-    e.rewrite(0, 0, Some("Une consigne\nA"), &Default::default())
+    e.redo().unwrap();
+    let mut reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    let blocks = reopened.blocks(0).unwrap();
+    let index = blocks
+        .iter()
+        .position(|b| b.editor_text == draft)
+        .expect("editable overflow");
+    assert!(blocks.iter().any(|b| b.editor_text == "Suite"));
+    reopened
+        .rewrite(
+            0,
+            index,
+            None,
+            &pdfcraft_edit::BlockStyle {
+                offset: Some([0., 40.]),
+                ..Default::default()
+            },
+        )
         .unwrap();
+    let moved = reopened.blocks(0).unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|b| b.editor_text == "Suite" && (b.rect[0] - 72.).abs() < 0.01)
+    );
+    assert!(
+        moved
+            .iter()
+            .any(|b| b.editor_text == draft
+                && (b.rect[1] - blocks[index].rect[1] - 40.).abs() < 0.05)
+    );
+
+    let index = moved.iter().position(|b| b.editor_text == draft).unwrap();
+    reopened
+        .rewrite(
+            0,
+            index,
+            Some(draft),
+            &pdfcraft_edit::BlockStyle {
+                width: Some(240.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let resized = reopened.blocks(0).unwrap();
+    assert!(
+        resized
+            .iter()
+            .any(|b| b.editor_text == draft && (b.rect[2] - b.rect[0] - 240.).abs() < 0.05)
+    );
+    assert!(resized.iter().any(|b| b.editor_text == "Suite"));
 }
 
 #[test]
@@ -329,5 +373,281 @@ fn inserting_a_word_in_a_short_row_keeps_the_next_row_and_its_kerning() {
                 "0 -16 Td [(Une) -223 (autre) -228 (ligne) -216 (plus) -221 (longue)] TJ ET"
             ),
         "{raw}"
+    );
+}
+
+#[test]
+fn short_insertion_fits_without_changing_the_following_baseline() {
+    for tail in ["", " 0 -16 Td (Suite intacte) Tj"] {
+        let mut e = source(format!("BT /F1 12 Tf 50 500 Td (Une consigne assez longue pour tenir en une ligne) Tj{tail} ET").as_bytes());
+        let initial = pdfcraft_edit::text_lines(&e.doc, 0).unwrap();
+        let original = e.bytes.clone();
+        let draft = e.blocks(0).unwrap()[0]
+            .editor_text
+            .replacen("Une ", "Une si ", 1);
+        e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+        e.undo().unwrap();
+        assert_eq!(e.bytes, original);
+        e.redo().unwrap();
+        let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+        assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+        let after = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+        assert_eq!(after.len(), initial.len());
+        for before in initial {
+            let line = after
+                .iter()
+                .find(|line| (line.rect[1] - before.rect[1]).abs() < 0.01)
+                .unwrap();
+            assert_eq!(before.base_font, line.base_font);
+            assert!(
+                line.rect
+                    .iter()
+                    .zip(before.rect)
+                    .all(|(a, b)| (a - b).abs() < 0.05),
+                "{:?} {:?}",
+                line.rect,
+                before.rect
+            );
+        }
+    }
+}
+
+#[test]
+fn long_insertions_and_explicit_scales_keep_their_width() {
+    let line = b"BT /F1 12 Tf 50 500 Td (Une courte ligne) Tj ET";
+    for (draft, scale) in [
+        ("Une bien plus longue ligne", None),
+        ("Une courte ligne.", Some(100.0)),
+    ] {
+        let mut e = source(line);
+        let style = pdfcraft_edit::BlockStyle {
+            scale,
+            ..Default::default()
+        };
+        e.rewrite(0, 0, Some(draft), &style).unwrap();
+        let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+        let expected = source(format!("BT /F1 12 Tf 50 500 Td ({draft}) Tj ET").as_bytes());
+        let rect = |e: &Editor| e.blocks(0).unwrap()[0].rect;
+        assert_eq!(rect(&reopened), rect(&expected));
+    }
+}
+
+#[test]
+fn reflow_moves_only_a_whole_word_onto_a_continuation() {
+    let mut e = source(b"BT /F1 12 Tf 50 500 Td (Nous calculons la longueur du triangle) Tj 0 -15 Td (rectangle ici) Tj ET");
+    let original = e.blocks(0).unwrap()[0].editor_text.clone();
+    assert!(original.contains("triangle\nrectangle"), "{original}");
+    let draft = original.replace("calculons", "calculons aussi");
+    let before = e.bytes.clone();
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    e.undo().unwrap();
+    assert_eq!(e.bytes, before);
+    e.redo().unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    let blocks = reopened.blocks(0).unwrap();
+    assert_eq!(
+        blocks[0].editor_text,
+        "Nous calculons aussi la longueur du\ntriangle rectangle ici"
+    );
+    assert!((blocks[0].rect[1] - 482.0).abs() < 0.05);
+}
+
+#[test]
+fn tracking_compensation_keeps_letters_and_the_original_width() {
+    let mut e = source(b"BT /F1 12 Tf 50 500 Td (Une consigne assez longue) Tj ET");
+    let width = e.blocks(0).unwrap()[0].rect[2];
+    let draft = "Une si consigne assez longue";
+    e.rewrite(0, 0, Some(draft), &Default::default()).unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    let blocks = reopened.blocks(0).unwrap();
+    assert_eq!(blocks[0].editor_text, draft);
+    assert!(
+        (blocks[0].rect[2] - width).abs() < 0.05,
+        "{} {width}",
+        blocks[0].rect[2]
+    );
+}
+
+#[test]
+fn reflow_does_not_absorb_a_separate_heading() {
+    let mut e = source(b"BT /F1 12 Tf 50 500 Td (Nous calculons la longueur du triangle) Tj 0 -15 Td (Exercice suivant) Tj ET");
+    let draft = e.blocks(0).unwrap()[0]
+        .editor_text
+        .replace("calculons", "calculons aussi");
+    assert!(draft.ends_with("\nExercice suivant"));
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    assert!(
+        reopened
+            .blocks(0)
+            .unwrap()
+            .iter()
+            .any(|b| b.editor_text.lines().any(|l| l == "Exercice suivant"))
+    );
+}
+
+#[test]
+fn actual_text_boundaries_survive_repeated_moves_and_reopening() {
+    for content in [
+        &b"/Span << /ActualText (fine) >> BDC BT /F1 14 Tf 50 500 Td (fi) Tj (ne) Tj ET EMC"[..],
+        &b"BT /F1 14 Tf 50 500 Td /Span << /ActualText (fine) >> BDC (fi) Tj (ne) Tj EMC ET"[..],
+    ] {
+        let mut bytes = content.to_vec();
+        bytes.extend_from_slice(b" BT /F1 14 Tf 50 300 Td (Autre) Tj ET");
+        let mut e = source(&bytes);
+        let initial = e.blocks(0).unwrap();
+        let original = initial
+            .iter()
+            .find(|b| b.editor_text == "fine")
+            .unwrap()
+            .rect;
+        let other = initial
+            .iter()
+            .find(|b| b.editor_text == "Autre")
+            .unwrap()
+            .rect;
+        for step in 1..=2 {
+            let index = e
+                .blocks(0)
+                .unwrap()
+                .iter()
+                .position(|b| b.editor_text == "fine")
+                .unwrap();
+            let before = e.bytes.clone();
+            e.move_block(0, index, [21., 32.]).unwrap();
+            e.undo().unwrap();
+            assert_eq!(e.bytes, before);
+            e.redo().unwrap();
+            e = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+            let blocks = e.blocks(0).unwrap();
+            assert_eq!(blocks.len(), 2);
+            let rect = blocks
+                .iter()
+                .find(|b| b.editor_text == "fine")
+                .unwrap()
+                .rect;
+            for i in 0..4 {
+                assert!((rect[i] - original[i] - f64::from(step) * [21., 32.][i % 2]).abs() < 0.01);
+            }
+            assert_eq!(
+                blocks
+                    .iter()
+                    .find(|b| b.editor_text == "Autre")
+                    .unwrap()
+                    .rect,
+                other
+            );
+            let raw = content_of(&e);
+            for item in ["/ActualText (fine)", "BDC", "EMC", "(fi) Tj", "(ne) Tj"] {
+                assert_eq!(raw.matches(item).count(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn actual_text_wrapping_a_text_object_allows_group_resize() {
+    let mut e =
+        source(b"/Span << /ActualText (fine) >> BDC BT /F1 14 Tf 50 500 Td (fi) Tj (ne) Tj ET EMC");
+    let targets: Vec<_> = e
+        .selection_items(0)
+        .unwrap()
+        .iter()
+        .map(|item| item.target)
+        .collect();
+    e.resize_selection(0, &targets, [0., 0., 420., 595.], [0., 0., 210., 297.5])
+        .unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    let blocks = reopened.blocks(0).unwrap();
+    assert_eq!(blocks[0].editor_text, "fine");
+    assert!((blocks[0].rect[0] - 25.).abs() < 0.01);
+    assert_eq!(
+        content_of(&reopened).matches("/ActualText (fine)").count(),
+        1
+    );
+}
+
+#[test]
+fn blank_rows_stay_with_the_edited_paragraph_after_move_and_reopen() {
+    let mut e =
+        source(b"BT /F1 12 Tf 50 500 Td (Une premiere ligne) Tj 0 -15 Td (Deuxieme ligne) Tj ET");
+    let draft = format!("{}\n\n\nSuite", e.blocks(0).unwrap()[0].editor_text);
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let before = e.blocks(0).unwrap();
+    assert_eq!(before[0].editor_text, draft);
+    e.move_block(0, 0, [22., 44.]).unwrap();
+    e.undo().unwrap();
+    assert_eq!(e.blocks(0).unwrap()[0].rect, before[0].rect);
+    e.redo().unwrap();
+    let reopened = Editor::from_bytes((*e.bytes).clone()).unwrap();
+    let bs = reopened.blocks(0).unwrap();
+    assert_eq!(bs.len(), 1);
+    assert_eq!(bs[0].editor_text, draft);
+    assert_eq!(bs[0].rows.len(), 5);
+    for (i, d) in [22., 44., 22., 44.].iter().enumerate() {
+        assert!((bs[0].rect[i] - before[0].rect[i] - d).abs() < 0.01);
+    }
+}
+
+#[test]
+fn bullet_body_retains_its_indent_and_wrapped_line_after_edit() {
+    let mut e=source(b"BT /F1 12 Tf 50 500 Td (\\267) Tj ET BT /F1 12 Tf 68 500 Td (Le nombre choisi) Tj 0 -15 Td (est positif.) Tj ET");
+    let bs = e.blocks(0).unwrap();
+    assert_eq!(
+        bs.len(),
+        1,
+        "{:?}",
+        bs.iter().map(|b| &b.editor_text).collect::<Vec<_>>()
+    );
+    let draft = bs[0].editor_text.replace("choisi", "entier");
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let reopened = Editor::from_bytes((*e.bytes).clone()).unwrap();
+    let bs = reopened.blocks(0).unwrap();
+    assert_eq!(bs[0].editor_text, draft);
+    let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+    assert_eq!(bs[0].rows.len(), 2);
+    assert!(lines[bs[0].rows[0][0]].is_list_marker());
+    for row in &bs[0].rows {
+        assert!((lines[*row.last().unwrap()].rect[0] - 68.).abs() < 0.01);
+    }
+}
+
+#[test]
+fn underline_moves_twice_without_a_rule_or_the_next_paragraph() {
+    let mut e = source(
+        b"BT /F1 12 Tf 50 500 Td (Test) Tj ET
+        q 1 0 0 1 50 499 cm 0.6 w 0 0 m 23.34 0 l S Q
+        0.6 w 50 490 m 280 490 l S
+        BT /F1 12 Tf 50 450 Td (Other paragraph) Tj ET",
+    );
+    for delta in [[0., -35.], [20., -100.]] {
+        e.move_block(0, 0, delta).unwrap();
+        e = Editor::from_bytes((*e.bytes).clone()).unwrap();
+        let bs = e.blocks(0).unwrap();
+        assert_eq!(bs.len(), 2);
+        let lines = pdfcraft_edit::text_lines(&e.doc, 0).unwrap();
+        let (segment, _) = lines[0].underline_segment().unwrap();
+        assert!((segment[0] - lines[0].rect[0]).abs() < 0.01);
+        assert!((segment[1] - lines[0].baseline()[1] + 1.).abs() < 0.01);
+        assert_eq!(lines[1].baseline(), [50., 450.]);
+        assert!(
+            e.drawings(0)
+                .unwrap()
+                .iter()
+                .any(|d| d.drawing.a == [50., 490.])
+        );
+    }
+}
+#[test]
+fn dashed_or_multisegment_strokes_never_become_underlines() {
+    let e = source(
+        b"BT /F1 12 Tf 50 500 Td (Test) Tj ET
+        q [2 3] 0 d 0.6 w 50 499 m 73.34 499 l S Q
+        50 499 m 73.34 499 l 73.34 470 l S",
+    );
+    assert!(
+        pdfcraft_edit::text_lines(&e.doc, 0).unwrap()[0]
+            .underline_segment()
+            .is_none()
     );
 }

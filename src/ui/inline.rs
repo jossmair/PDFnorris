@@ -22,6 +22,51 @@ pub struct Inline {
     pub(super) initial_pointer: Option<Vec2>,
     pub(super) grouping_revision: u8,
 }
+// The editor inserts a space for a PDF tab stop. Subtract the actual
+// widths of the marker and that space before adding the remaining gap.
+#[derive(Default)]
+struct BulletIndent(Option<(f64, f32)>);
+
+impl BulletIndent {
+    fn gap(
+        &mut self,
+        ui: &egui::Ui,
+        line: &TextLine,
+        part: &str,
+        font: &egui::FontId,
+        scale: f32,
+        spacing: f32,
+    ) -> f32 {
+        let measure = |text: &str| {
+            ui.fonts_mut(|f| {
+                f.layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::BLACK)
+                    .size()
+                    .x
+            })
+        };
+        let previous = self.0.take();
+        if line.is_list_marker() {
+            self.0 = Some((
+                line.rect[0],
+                measure(part.rsplit('\n').next().unwrap_or_default()),
+            ));
+            return 0.;
+        }
+        let Some((start, marker)) = previous else {
+            return 0.;
+        };
+        if part.starts_with('\n') {
+            return 0.;
+        }
+        let whitespace = &part[..part.len() - part.trim_start().len()];
+        ((line.rect[0] - start) as f32 * scale
+            - marker
+            - measure(whitespace)
+            - spacing * (whitespace.chars().count() + 1) as f32)
+            .max(0.)
+    }
+}
+
 impl Inline {
     fn turned_angle(&self) -> Option<f32> {
         let angle = f64::from(self.view.rotation) - self.source.as_ref()?.rotation;
@@ -293,6 +338,7 @@ impl Inline {
             FontId::new((size as f32 * zoom).clamp(1.0, 300.0), family)
         };
         if let Some(block) = &self.source {
+            let mut indent = BulletIndent::default();
             for (range, index) in block.edited_spans(text) {
                 if let Some(line) = self.lines.get(index) {
                     let size = if s.size != s.original_size {
@@ -313,15 +359,18 @@ impl Inline {
                     });
                     let target =
                         ((line.rect[2] - line.rect[0]) * size / line.size.max(0.01)) as f32 * zoom;
-                    let spacing = if s.family.is_none() && s.resource.is_none() {
-                        (target - natural)
-                            / line.text.chars().count().saturating_sub(1).max(1) as f32
-                    } else {
-                        0.0
-                    };
+                    let spacing =
+                        if !line.is_list_marker() && s.family.is_none() && s.resource.is_none() {
+                            (target - natural)
+                                / line.text.chars().count().saturating_sub(1).max(1) as f32
+                        } else {
+                            0.0
+                        };
+                    let part = text.get(range).unwrap_or_default();
+                    let gap = indent.gap(ui, line, part, &font, zoom, spacing);
                     job.append(
-                        text.get(range).unwrap_or_default(),
-                        0.0,
+                        part,
+                        gap,
                         egui::TextFormat {
                             font_id: font,
                             color: color(if s.color != s.original_color {
@@ -354,10 +403,9 @@ impl Inline {
         let Some(block) = &self.source else {
             return galley;
         };
-        let sources: Vec<_> = block
-            .rows
-            .iter()
-            .filter_map(|row| {
+        let mut sources: Vec<(f64, [f64; 4])> = Vec::new();
+        for (index, row) in block.rows.iter().enumerate() {
+            let geometry = || {
                 let first = row.first().and_then(|i| self.lines.get(*i))?;
                 let rect = row
                     .iter()
@@ -372,8 +420,24 @@ impl Inline {
                         ]
                     })?;
                 Some((first.baseline()[1], rect))
-            })
-            .collect();
+            };
+            let Some((base, rect)) = geometry() else {
+                continue;
+            };
+            // Empty lines have no PDF glyphs. Keep their row indices and
+            // interpolate the caret positions between the two real baselines.
+            if let Some((prev, bounds)) = sources.last().copied() {
+                let missing = index.saturating_sub(sources.len());
+                for n in 1..=missing {
+                    let dy = (base - prev) * n as f64 / (missing + 1) as f64;
+                    sources.push((
+                        prev + dy,
+                        [bounds[0], bounds[1] + dy, bounds[2], bounds[3] + dy],
+                    ));
+                }
+            }
+            sources.push((base, rect));
+        }
         let Some((first_baseline, _)) = sources.first().copied() else {
             return galley;
         };
@@ -485,6 +549,7 @@ impl Inline {
         edges.dedup();
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = width;
+        let mut indent = BulletIndent::default();
         for edge in edges.windows(2) {
             let (start, end) = (edge[0], edge[1]);
             let Some(part) = text.get(start..end) else {
@@ -540,7 +605,7 @@ impl Inline {
                 family,
             );
             let spacing = if format.resource.is_none() && format.family.is_none() {
-                line.map_or(0., |l| {
+                line.filter(|l| !l.is_list_marker()).map_or(0., |l| {
                     let natural = ui.fonts_mut(|f| {
                         f.layout_no_wrap(l.text.clone(), font.clone(), color)
                             .size()
@@ -553,9 +618,12 @@ impl Inline {
             } else {
                 0.
             };
+            let gap = line
+                .filter(|_| s.align.is_none())
+                .map_or(0., |l| indent.gap(ui, l, part, &font, zoom * unit, spacing));
             job.append(
                 part,
-                0.,
+                gap,
                 egui::TextFormat {
                     font_id: font,
                     color,
@@ -600,6 +668,23 @@ impl Inline {
             let mut next = first;
             let mut bounds = Rect::NOTHING;
             let mut meshes = Rect::NOTHING;
+            // Rich text stores explicit blank lines in its metadata. During
+            // a move, align visible rows to the actual PDF baselines.
+            let mut moved_rows = self
+                .source
+                .as_ref()
+                .filter(|b| {
+                    self.view.rotation == 0
+                        && b.rotation.abs() < 0.1
+                        && !self.reflow
+                        && text == self.original
+                        && text.contains("\n\n")
+                        && b.rows.iter().filter(|r| !r.is_empty()).count()
+                            == g.rows.iter().filter(|r| !r.row.glyphs.is_empty()).count()
+                })
+                .into_iter()
+                .flat_map(|b| b.rows.iter())
+                .filter_map(|r| self.lines.get(*r.first()?));
             let anchored = self.source.as_ref().filter(|b| {
                 !self.reflow
                     && self.view.rotation == 0
@@ -611,8 +696,19 @@ impl Inline {
                         .iter()
                         .all(|span| span.format.size.is_none() && span.format.script.is_none())
             });
+            let list = anchored.filter(|b| {
+                s.align.is_none()
+                    && b.lines
+                        .iter()
+                        .any(|i| self.lines.get(*i).is_some_and(TextLine::is_list_marker))
+            });
             for (index, row) in g.rows.iter_mut().enumerate() {
-                if let Some(spacing) = s.line_spacing {
+                if !row.row.glyphs.is_empty()
+                    && let Some(source) = moved_rows.next()
+                {
+                    row.pos.y +=
+                        (s.rect[3] - source.baseline()[1]) as f32 * zoom * unit - baseline(row);
+                } else if let Some(spacing) = s.line_spacing {
                     row.pos.y += next - baseline(row);
                     let size = s.size as f32 * zoom * unit;
                     next += spacing as f32 * size;
@@ -629,7 +725,12 @@ impl Inline {
                     pdfcraft_edit::Align::Right if width.is_finite() => {
                         (width - row.row.size.x).max(0.)
                     }
-                    _ => 0.,
+                    _ => list
+                        .and_then(|b| {
+                            let line = self.lines.get(*b.rows[index].first()?)?;
+                            Some((line.rect[0] - b.rect[0]) as f32 * zoom * unit)
+                        })
+                        .unwrap_or(0.),
                 };
                 bounds = bounds.union(Rect::from_min_size(row.pos, row.row.size));
                 meshes = meshes.union(row.row.visuals.mesh_bounds.translate(row.pos.to_vec2()));
@@ -671,6 +772,15 @@ impl Inline {
         self.focus = true;
     }
     pub fn draw(&mut self, ui: &mut egui::Ui, page_rect: Rect, zoom: f32) -> Option<Rect> {
+        self.draw_at(ui, page_rect, zoom, None)
+    }
+    pub(super) fn draw_at(
+        &mut self,
+        ui: &mut egui::Ui,
+        page_rect: Rect,
+        zoom: f32,
+        drag_offset: Option<Vec2>,
+    ) -> Option<Rect> {
         self.background.texture.as_ref()?;
         if !self.fonts_ready(ui.ctx()) {
             return None;
@@ -716,6 +826,22 @@ impl Inline {
                 .unwrap_or(height * 0.8);
             origin = page_rect.min + Vec2::new(x, y) * zoom - rotation * Vec2::new(0., baseline);
         }
+        origin += drag_offset.unwrap_or_default();
+        if let Some(block) = &self.source {
+            for line in block.lines.iter().filter_map(|i| self.lines.get(*i)) {
+                if let Some(([x, y, u, v], thickness)) = line.underline_segment() {
+                    let point = |x: f64, y: f64| {
+                        let [a, b] = self.view.user_to_view(x as f32, y as f32);
+                        page_rect.min + Vec2::new(a, b) * zoom + drag_offset.unwrap_or_default()
+                    };
+                    let [r, g, b] = line.color.map(|v| (v * 255.).round() as u8);
+                    ui.painter().with_clip_rect(page_rect).line_segment(
+                        [point(x, y), point(u, v)],
+                        egui::Stroke::new(thickness as f32 * zoom, Color32::from_rgb(r, g, b)),
+                    );
+                }
+            }
+        }
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(width.max(galley.size().x), height));
         self.screen = [
             bounds.left_top(),
@@ -736,7 +862,7 @@ impl Inline {
                     .with_angle(angle.unwrap_or(0.)),
             );
         };
-        if self.committed {
+        if self.committed || drag_offset.is_some() {
             paint(ui, galley);
             return Some(self.screen);
         }

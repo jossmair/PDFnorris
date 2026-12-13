@@ -501,7 +501,11 @@ impl App {
         }
         if let Some(d) = &self.drag {
             if d.selection.page == page {
-                if let Some(t) = d.background.as_ref().and_then(|b| b.texture.as_ref()) {
+                if let Some(t) = d
+                    .text_preview
+                    .as_ref()
+                    .and_then(|i| i.background.texture.as_ref())
+                {
                     texture = Some(t.clone());
                 }
             }
@@ -719,7 +723,7 @@ impl App {
                     [0.; 3],
                     false,
                 );
-                self.begin_drag(ui.ctx(), selection, DragMode::Create, start, rect, size);
+                self.begin_drag(ui.ctx(), selection, DragMode::Create, start);
             }
         }
         if response.drag_started() && self.tool == Tool::Move {
@@ -727,7 +731,7 @@ impl App {
                 let q = (start - rect.min) / self.zoom;
                 if let Some(s) = self.hit(page, p, Pos2::new(q.x, q.y)) {
                     self.selected = Some(s.clone());
-                    self.begin_drag(ui.ctx(), s, DragMode::Move, start, rect, size);
+                    self.begin_drag(ui.ctx(), s, DragMode::Move, start);
                 }
             }
         }
@@ -841,37 +845,30 @@ impl App {
                 }
             }
         }
-        if let Some(d) = &self.drag {
-            if d.selection.page == page {
-                let galley = d.text_preview.as_ref().and_then(|preview| {
-                    preview.layout(
-                        ui,
-                        &d.selection.draft,
-                        self.zoom,
-                        d.current.width().max(4.) * self.zoom,
-                    )
-                });
-                if let Some(galley) = galley {
-                    ui.painter()
-                        .galley(screen(d.current, self.zoom).min, galley, Color32::BLACK);
-                } else if let Some(texture) = &d.texture {
-                    let uv = Rect::from_min_max(
-                        Pos2::new(
-                            d.source.left() / d.page_size.x,
-                            d.source.top() / d.page_size.y,
-                        ),
-                        Pos2::new(
-                            d.source.right() / d.page_size.x,
-                            d.source.bottom() / d.page_size.y,
-                        ),
-                    );
-                    ui.painter().image(
-                        texture.id(),
-                        screen(d.current, self.zoom),
-                        uv,
-                        Color32::WHITE,
-                    );
-                }
+        // Position the glyphs and the handles from the same pointer sample.
+        self.update_drag(ui, page);
+        if let Some(d) = &mut self.drag
+            && d.selection.page == page
+            && let Some(preview) = &mut d.text_preview
+        {
+            if matches!(d.mode, DragMode::Move) {
+                preview.draw_at(
+                    ui,
+                    rect,
+                    self.zoom,
+                    Some((d.current.min - d.source.min) * self.zoom),
+                );
+            } else if let Some(galley) = preview.layout(
+                ui,
+                &d.selection.draft,
+                self.zoom,
+                d.current.width().max(4.) * self.zoom,
+            ) {
+                ui.painter().with_clip_rect(rect).galley(
+                    screen(d.current, self.zoom).min,
+                    galley,
+                    Color32::BLACK,
+                );
             }
         }
         if let Some(s) = self.selected.clone().filter(|s| s.page == page) {
@@ -890,20 +887,13 @@ impl App {
                             && !i.screen.is_negative()
                     })
                     .map_or_else(|| screen(local, self.zoom), |i| i.screen);
-                self.frame_controls(ui, s, outline, rect, size);
+                self.frame_controls(ui, s, outline, rect);
             }
         }
-        self.update_drag(ui, rect, page);
+
         true
     }
-    fn frame_controls(
-        &mut self,
-        ui: &mut egui::Ui,
-        s: Selection,
-        outline: Rect,
-        page_rect: Rect,
-        page_size: Vec2,
-    ) {
+    fn frame_controls(&mut self, ui: &mut egui::Ui, s: Selection, outline: Rect, page_rect: Rect) {
         let rotated = s.is_image.then(|| self.image_frame(ui.ctx(), &s)).flatten();
         let corners = rotated.map_or_else(
             || marquee::corners(outline),
@@ -959,8 +949,6 @@ impl App {
                             DragMode::OrientedCorner(index, quad)
                         }),
                         start,
-                        page_rect,
-                        page_size,
                     );
                 }
             }
@@ -1005,14 +993,7 @@ impl App {
             }
             if response.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(start) = ui.input(|i| i.pointer.press_origin()) {
-                    self.begin_drag(
-                        ui.ctx(),
-                        s.clone(),
-                        DragMode::Move,
-                        start,
-                        page_rect,
-                        page_size,
-                    );
+                    self.begin_drag(ui.ctx(), s.clone(), DragMode::Move, start);
                 }
             }
         }
@@ -1039,31 +1020,31 @@ impl App {
             }
             if response.drag_started() {
                 if let Some(start) = ui.input(|i| i.pointer.press_origin()) {
-                    self.begin_drag(ui.ctx(), s, DragMode::Move, start, page_rect, page_size);
+                    self.begin_drag(ui.ctx(), s, DragMode::Move, start);
                 }
             }
         }
     }
-    fn begin_drag(
-        &mut self,
-        ctx: &egui::Context,
-        s: Selection,
-        mode: DragMode,
-        start: Pos2,
-        _page_rect: Rect,
-        size: Vec2,
-    ) {
+    fn begin_drag(&mut self, ctx: &egui::Context, s: Selection, mode: DragMode, start: Pos2) {
         let editing = self
             .inline
             .as_ref()
             .is_some_and(|i| i.selection.page == s.page && i.selection.target == s.target);
+        let clean_page = self
+            .inline
+            .as_ref()
+            .filter(|_| editing)
+            .and_then(|i| i.background.texture.clone());
         if !self.finish_text() || !self.permit() {
             return;
         }
         // Formatting may turn an added text object into a native rich block.
         // Follow the committed selection, not an index that now names a neighbour.
         let s = if editing {
-            self.selected.clone().unwrap_or(s)
+            let Some(selected) = self.selected.clone() else {
+                return;
+            };
+            selected
         } else {
             self.selection_for(s.page, s.target).unwrap_or(s)
         };
@@ -1072,9 +1053,9 @@ impl App {
             return;
         };
         let source = s.view_rect(p);
-        let text_preview = if !s.is_image
-            && !matches!(s.target, Target::New)
-            && matches!(mode, DragMode::Corner(_))
+        // A composed page crop would drag unrelated drawings, text and
+        // backgrounds. Only the editable glyphs belong to this gesture.
+        let text_preview = if matches!(s.target, Target::Block(_) | Target::Added(_)) && !s.is_image
         {
             match inline::Inline::new(
                 ctx,
@@ -1083,7 +1064,8 @@ impl App {
                 (self.zoom * ctx.pixels_per_point()).clamp(0.25, 4.),
             ) {
                 Ok(mut preview) => {
-                    preview.reflow = true;
+                    preview.reflow = matches!(mode, DragMode::Corner(_));
+                    preview.background.texture = clean_page;
                     Some(preview)
                 }
                 Err(error) => {
@@ -1094,57 +1076,20 @@ impl App {
         } else {
             None
         };
-        // A rectangle cut from the composed page also contains everything
-        // behind a rotated or transparent picture. Keep those pixels on the page.
-        let outline_only = s.is_image;
-        let bytes = if outline_only {
-            Ok(None)
-        } else {
-            e.preview_without(
-                s.page,
-                match s.target {
-                    Target::Block(i) => Some(i),
-                    _ => None,
-                },
-                match s.target {
-                    Target::Added(i) => Some(i),
-                    _ => None,
-                },
-            )
-            .map(Some)
-        };
-        match bytes {
-            Ok(bytes) => {
-                self.drag = Some(Drag {
-                    selection: s.clone(),
-                    mode,
-                    start,
-                    source,
-                    current: source,
-                    background: bytes.map(|bytes| {
-                        raster::Background::new(
-                            bytes,
-                            s.page,
-                            (self.zoom * ctx.pixels_per_point()).clamp(0.25, 4.),
-                        )
-                    }),
-                    texture: if outline_only || matches!(s.target, Target::New) {
-                        None
-                    } else {
-                        self.raster.frames.get(&s.page).map(|f| f.texture.clone())
-                    },
-                    page_size: size,
-                    committed: false,
-                    text_preview,
-                });
-                self.inline = None;
-                self.selected = Some(s);
-                ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("direct-text")));
-            }
-            Err(e) => self.message = Some(e),
-        }
+        self.drag = Some(Drag {
+            selection: s.clone(),
+            mode,
+            start,
+            source,
+            current: source,
+            committed: false,
+            text_preview,
+        });
+        self.inline = None;
+        self.selected = Some(s);
+        ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("direct-text")));
     }
-    fn update_drag(&mut self, ui: &egui::Ui, _page_rect: Rect, page: usize) {
+    fn update_drag(&mut self, ui: &egui::Ui, page: usize) {
         let Some(d) = &mut self.drag else { return };
         if d.selection.page != page || d.committed {
             return;
@@ -1157,7 +1102,8 @@ impl App {
                 delta,
                 d.selection.is_image && self.lock_aspect,
             );
-            if let Some(preview) = &d.text_preview
+            if matches!(d.mode, DragMode::Corner(_))
+                && let Some(preview) = &d.text_preview
                 && let Some(galley) = preview.layout(
                     ui,
                     &d.selection.draft,

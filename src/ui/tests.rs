@@ -2993,6 +2993,7 @@ fn move_tool_drags_a_text_body_without_opening_text_properties() {
         app.canvas.top() + local.center().y * app.zoom,
     );
     let end = start + Vec2::new(32., 16.);
+    let mut saw_text = false;
     for events in [
         vec![
             egui::Event::PointerMoved(start),
@@ -3004,6 +3005,7 @@ fn move_tool_drags_a_text_body_without_opening_text_properties() {
             },
         ],
         vec![egui::Event::PointerMoved(end)],
+        vec![],
         vec![egui::Event::PointerButton {
             pos: end,
             button: egui::PointerButton::Primary,
@@ -3020,7 +3022,37 @@ fn move_tool_drags_a_text_body_without_opening_text_properties() {
         );
         out.textures_delta.clear();
         assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::Move);
+        if let Some(drag) = app.drag.as_ref().filter(|d| !d.committed) {
+            assert!((drag.source.size() - drag.current.size()).length() < 0.001);
+            let preview = drag.text_preview.as_ref().unwrap();
+            assert!(!preview.reflow);
+            if preview.background.texture.is_none() {
+                for _ in 0..100 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    out = ctx.run_ui(Default::default(), |ui| app.frame_ui(ui));
+                    out.textures_delta.clear();
+                    if app
+                        .drag
+                        .as_ref()
+                        .unwrap()
+                        .text_preview
+                        .as_ref()
+                        .unwrap()
+                        .background
+                        .texture
+                        .is_some()
+                    {
+                        break;
+                    }
+                }
+            }
+            saw_text |= out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().contains("original")));
+        }
     }
+    assert!(
+        saw_text,
+        "the moving preview must contain actual text glyphs"
+    );
     let e = app.editor.as_ref().unwrap();
     let moved = e.blocks(0).unwrap()[0].rect;
     assert!(
@@ -3453,6 +3485,42 @@ fn selected_characters_and_whole_block_formatting_are_distinct() {
 }
 
 fn mixed_type_fixture() -> Editor {
+    native_type_fixture(
+        b"BT /F1 14 Tf 72 700 Td (Heading) Tj ET
+          BT /F2 12 Tf 0.1 0.2 0.3 rg 72 678 Td (Measure the volume of this container) Tj ET
+          BT /F2 12 Tf 72 664 Td (in litres.) Tj ET",
+    )
+}
+
+#[test]
+fn native_bullet_preview_aligns_with_the_continuation() {
+    let (ctx, mut app) = setup();
+    app.install_opened(native_type_fixture(b"BT /F1 12 Tf 50 500 Td (\\267) Tj ET BT /F2 12 Tf 68 500 Td (Le nombre choisi) Tj 0 -15 Td (est positif.) Tj ET"));
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    app.begin_text(&ctx, s);
+    input_frame(&ctx, &mut app, vec![]);
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        let inline = app.inline.as_ref().unwrap();
+        let g = inline
+            .layout(ui, &inline.selection.draft, 1., 450.)
+            .unwrap();
+        assert_eq!(g.rows.len(), 2);
+        let x = g.rows[0]
+            .row
+            .glyphs
+            .iter()
+            .find(|c| c.chr == 'L')
+            .unwrap()
+            .pos
+            .x
+            + g.rows[0].pos.x;
+        let y = g.rows[1].row.glyphs[0].pos.x + g.rows[1].pos.x;
+        assert!((x - y).abs() < 2., "origins {x}, {y}");
+    });
+    output.textures_delta.clear();
+}
+
+fn native_type_fixture(content: &[u8]) -> Editor {
     use pdfcraft_cos::{Dict, Object, Stream};
     let mut doc = pdfcraft_create::blank(595., 842., 1).unwrap();
     let page = pdfcraft_model::pages(&doc)[0].obj;
@@ -3464,12 +3532,7 @@ fn mixed_type_fixture() -> Editor {
         font.set(b"BaseFont".to_vec(), Object::name(face));
         fonts.set(resource.to_vec(), Object::Ref(doc.add(font)));
     }
-    let stream = doc.add(Stream::flate(
-        Dict::new(),
-        b"BT /F1 14 Tf 72 700 Td (Heading) Tj ET
-          BT /F2 12 Tf 0.1 0.2 0.3 rg 72 678 Td (Measure the volume of this container) Tj ET
-          BT /F2 12 Tf 72 664 Td (in litres.) Tj ET",
-    ));
+    let stream = doc.add(Stream::flate(Dict::new(), content));
     let mut resources = Dict::new();
     resources.set(b"Font".to_vec(), Object::Dict(fonts));
     doc.update_dict(page, |p| {
@@ -5066,7 +5129,7 @@ fn large_pdf_uses_a_selection_frame_until_an_image_drag_is_released() {
             assert!(app.marquee.is_moving());
             assert!(app.marquee.page_texture(0).is_none());
         } else {
-            assert!(app.drag.as_ref().unwrap().background.is_none());
+            assert!(app.drag.as_ref().unwrap().text_preview.is_none());
         }
         assert_eq!(app.editor.as_ref().unwrap().revision(), revision);
         input_frame(
@@ -5141,7 +5204,7 @@ fn moving_a_rotated_image_keeps_the_composed_background_on_the_page() {
             assert!(app.marquee.page_texture(0).is_none());
         } else {
             let drag = app.drag.as_ref().unwrap();
-            assert!(drag.background.is_none() && drag.texture.is_none());
+            assert!(drag.text_preview.is_none());
         }
         assert_eq!(app.editor.as_ref().unwrap().revision(), before);
         input_frame(

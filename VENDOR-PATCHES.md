@@ -147,10 +147,20 @@ opérateur `TJ`, `positioned_words` conserve les chaînes et le crénage
 des mots inchangés. Le moteur vérifie l’encodage des nouveaux mots et
 la commande qui repositionne le texte suivant avant d’utiliser cette voie.
 
-Dans `text_regions.rs`, lors de la recomposition simple, le moteur
-refuse une ligne supplémentaire détectée sur la ligne de base d’un bloc
-voisin. Cette protection ne détecte pas tous les conflits avec les images,
-les dessins ou les textes tournés. Vérifier `cargo test --locked --test
-text_fragments` lors du prochain portage.
+Après V1.19, le débordement sur le texte voisin est autorisé. Le test
+`overflow_is_allowed_and_preserves_the_next_question` couvre la validation,
+l’annulation, le rétablissement et le déplacement après réouverture.
 
 La conservation du crénage couvre aussi une ligne de paragraphe lorsque l’ajout tient dans la largeur disponible.
+
+Après V1.19, text.rs et text_regions.rs ajustent horizontalement les ajouts courts sur une ligne horizontale compatible, avec une réduction plafonnée à 8 % par édition. Les transformations explicites gardent la priorité. Vérifier les tests text_fragments lors du portage.
+
+La seconde passe locale peut déplacer une coupure héritée entre deux lignes compatibles quand la suite commence par une minuscule. Elle limite le resserrement supplémentaire de l’espacement à 0,02 em par caractère pour les lignes admissibles. Vérifier la réouverture, les titres et les lignes explicites avec text_fragments.
+
+Déplacement et redimensionnement de texte marqué (text.rs). Les délimiteurs BDC et EMC associés à ActualText restent dans le flux. Seuls les opérateurs de dessin doivent recevoir une correction de position. Les contrôles de complétude restent actifs pour les glyphes. Tests dans tests/text_fragments.rs pour les balises internes et externes à BT/ET.
+
+Après V1.19, le moteur local distingue une puce isolée suivie d’un retrait et conserve la position horizontale du corps de liste. Le regroupement tient compte du retrait de la ligne suivante et de son style. Pour le texte natif simple, un point de contenu marqué `/PNContinuation << /BlankRows n >> DP` avant BT décrit les lignes vides entre deux parties du même paragraphe. Le lecteur limite ce nombre à 64 et contrôle la géométrie avant regroupement. Ce repère ne dessine aucun glyphe. Un rééditeur tiers peut le supprimer. Tests de portage dans `tests/text_fragments.rs` et `src/ui/tests.rs`.
+
+## V1.20 · text.rs et text_regions.rs
+
+Les marqueurs PNMove isolent les groupes déplacés. Les traits horizontaux simples m/l/S compatibles en couleur, épaisseur et position sont translatés dans leur repère natif. Les formes remplies et les tracés complexes sont exclus.

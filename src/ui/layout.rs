@@ -946,8 +946,8 @@ impl App {
                 self.inline = None;
             }
         }
-        if let Some(background) = self.drag.as_mut().and_then(|d| d.background.as_mut())
-            && let Some(error) = background.poll(&ctx)
+        if let Some(preview) = self.drag.as_mut().and_then(|d| d.text_preview.as_mut())
+            && let Some(error) = preview.background.poll(&ctx)
         {
             self.message = Some(error);
         }

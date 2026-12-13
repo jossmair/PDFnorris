@@ -1,5 +1,45 @@
 # Validation de PDFnorris
 
+## Recomposition et débordements · 13 décembre 2026 · essai local
+
+Sur la même cohorte de 469 fichiers Windows x64, nouvelle exécution du scénario d’insertion uniquement, paramètres et seuils identiques. Les 469 empreintes d’entrée sont inchangées.
+
+| Contrôle | Ajustement précédent | Recomposition |
+| --- | ---: | ---: |
+| Hors scénario | 89 | 89 |
+| Refus | 80 | 77 |
+| Annulation, rétablissement et réouverture réussis | 300 | 303 |
+| Mots conformes | 298 | 301 |
+| Réussites strictes | 122 | 152 |
+| Écarts hors cadre ou de structure | 176 | 149 |
+| Texte différent hors blancs | 1 | 1 |
+| Erreur du lecteur indépendant | 1 | 1 |
+| Pages éditées avec nombre de lignes inchangé selon MuPDF | 163 | 180 |
+
+Les 122 réussites sont conservées. 27 écarts et trois refus passent désormais le contrôle strict. Les 77 refus se répartissent entre polices indisponibles (65), chevauchements (9) et autres motifs (3). Un écart de séparation des mots est inclus dans les 149 écarts. Sur les 254 pages avec voisins mesurables, MuPDF retrouve les caractères voisins d’origine. Ce résultat ne garantit pas la conformité visuelle de tout le bloc.
+
+Formatage et Clippy réussis, 342 tests Rust réussis, un ignoré. Le premier test du PNG a échoué au chargement initial. Après chargement synchrone et mise en cache, la suite complète passe. Les neuf images ICO intégrées à l’exécutable local sont vérifiées par `scripts/verify_executable_icon.py`. Aucune publication.
+
+## Après V1.19 · essais locaux du 13 décembre 2026
+
+Même cohorte et mêmes critères que la campagne d’insertion V1.19 ci-dessous, sans agrandir le masque de comparaison. Seul le scénario d’insertion a été relancé sur les 469 PDF. Toutes les empreintes des sources sont restées identiques.
+
+| Insertion | V1.19 | Avec ajustement |
+| --- | ---: | ---: |
+| Hors scénario | 89 | 89 |
+| Refus | 82 | 80 |
+| Annulation, rétablissement et réouverture réussis | 298 | 300 |
+| Mots conformes | 296 | 298 |
+| Contrôle strict réussi | 60 | 122 |
+| Écart détecté hors cadre ou de structure | 236 | 176 |
+| Texte différent hors blancs | 1 | 1 |
+| Erreur du lecteur indépendant | 1 | 1 |
+| Nombre de lignes inchangé sur la page selon MuPDF | 137 | 163 |
+
+Les 60 succès initiaux restent validés. 60 écarts et deux refus deviennent des succès. Les 80 refus comprennent 65 polices indisponibles, 12 risques de chevauchement et trois autres causes. Les 176 écarts restants incluent un écart de séparation des mots. Les caractères voisins restent mesurables et préservés sur 251 copies, avec 49 autres sans voisin à contrôler. Ce protocole ne valide pas toute la typographie dans la zone modifiée.
+
+Windows x64, sonde release, formatage et Clippy réussis, 339 tests Rust réussis, un ignoré. Deux nouveaux tests couvrent les ajouts courts sur ligne simple et paragraphe, la largeur des ajouts longs et le respect de l’échelle explicite. Aucun changement de la version déjà distribuée.
+
 ## V1.19 — Espacement et édition de texte · 13 décembre 2026
 
 Windows x64, application 1.0.19. Deux passages sur la même cohorte privée de 469 PDF, vérifiée localement par empreintes SHA-256. Chaque passage cherche un bloc visible d’au moins trois mots et d’au plus 2 048 octets dans les trois premières pages. La correction remplace une lettre comme en V1.17. L’insertion répète après la première espace un mot de deux à six lettres déjà présent dans le bloc. Les sélections de blocs peuvent donc différer. Le banc exerce le moteur natif sans le remplacement de polices Windows de l’interface.
@@ -151,3 +191,7 @@ python scripts/benchmark_open.py --probe test-output/post-v113/probe-v113.exe --
 
 - [V1.13 — recette du 10 décembre 2026, identité de l’exécutable et du MSIX, OCR, exports et RustSec](docs/validation/v1.13.md)
 - [V1.00 à V1.04 et notes antérieures sur le plein écran](docs/validation/archives-v100-v104.md)
+
+## V1.20 · 13 décembre 2026 · Windows x64
+
+349 tests réussis, un ignoré. Formatage et Clippy réussis, RustSec sans vulnérabilité signalée. Sur une copie locale après deux déplacements, MuPDF retrouve le titre et son soulignement décalés de 23 points vers la droite et 134 vers le bas. Trois traits homologues restent en place. Tests synthétiques dans text_fragments. Les mesures antérieures sur 469 documents ne constituent pas une validation de cette version.

@@ -114,8 +114,6 @@ fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, Stri
     if let Err(message) = result {
         let category = if message.contains("ne contient pas tous") {
             "missing_font"
-        } else if message.contains("recouvrirait") {
-            "overlap"
         } else if message.contains("clipping") {
             "clipping"
         } else {
