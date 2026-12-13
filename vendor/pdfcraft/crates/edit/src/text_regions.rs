@@ -537,11 +537,11 @@ pub(super) fn rewrite_styled_block_extra(
     // Only for the fonts the paragraph uses, when first asked: working out every page font's width
     // up front would scan the page once per font for a short edit on a page of many fonts.
     let spaces: std::cell::RefCell<HashMap<String, f64>> = std::cell::RefCell::new(HashMap::new());
-    let space_of = |name: &str, m: &Metrics| {
+    let space_of = |name: &str, m: &Metrics, source: &TextLine| {
         if let Some(w) = spaces.borrow().get(name) {
             return *w;
         }
-        let w = source_space(doc, &fonts, m);
+        let w = source_space(doc, &fonts, m, source);
         spaces.borrow_mut().insert(name.to_owned(), w);
         w
     };
@@ -552,7 +552,7 @@ pub(super) fn rewrite_styled_block_extra(
                 m,
                 &source.text,
                 source.origin.state.font.as_ref().map_or(1.0, |(_, s)| *s),
-                space_of(&source.font, m),
+                space_of(&source.font, m, source),
                 source.origin.state.char_spacing,
                 source.origin.state.word_spacing,
             ) * source.origin.state.scale
@@ -569,7 +569,7 @@ pub(super) fn rewrite_styled_block_extra(
             m,
             &item.0.to_string(),
             size_of(source, item.1),
-            space_of(&item.2, m),
+            space_of(&item.2, m, source),
             overrides
                 .get(&item.1)
                 .and_then(|r| r.char_spacing)
@@ -817,6 +817,24 @@ pub(super) fn rewrite_styled_block_extra(
                 crate::added::Align::Right => available - w,
                 _ => 0.0,
             };
+        // An extra row must not print over an independent line below this
+        // paragraph. Compare baselines, not full font boxes (which overlap
+        // even at normal leading). Ignore existing neighbours on other columns.
+        if plain
+            && row_index >= block.rows.len()
+            && w > 0.0
+            && first.upright()
+            && lines[..source_count].iter().any(|other| {
+                other.upright()
+                    && !invisible(other)
+                    && other.origin.baseline < block.rect[1]
+                    && (other.origin.baseline - baseline).abs() < 0.8 * first.size.min(other.size)
+                    && other.rect[0] < x + w
+                    && other.rect[2] > x
+            })
+        {
+            return Err(EditError::Invalid("new row overlaps adjacent text".into()));
+        }
         let mut pos = 0;
         while pos < row.len() {
             let Some(item) = row.get(pos) else { break };
@@ -899,7 +917,7 @@ pub(super) fn rewrite_styled_block_extra(
                     m,
                     &string,
                     size_of(source, item.1),
-                    spaces.borrow().get(&item.2).copied().unwrap_or_else(|| source_space(doc, &fonts, m)),
+                    spaces.borrow().get(&item.2).copied().unwrap_or_else(|| source_space(doc, &fonts, m, source)),
                     state.char_spacing,
                     state.word_spacing,
                 )?);

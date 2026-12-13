@@ -15,6 +15,18 @@ fn correction(text: &str) -> Option<String> {
     None
 }
 
+// Repeat a short word already available in the source font. This tests
+// additional width without introducing a dictionary or recording private text.
+fn insertion(text: &str) -> Option<String> {
+    let word = text
+        .split_whitespace()
+        .find(|w| (2..=6).contains(&w.chars().count()) && w.chars().all(char::is_alphabetic))?;
+    let at = text.find(' ')? + 1;
+    let mut draft = text.to_owned();
+    draft.insert_str(at, &format!("{word} "));
+    Some(draft)
+}
+
 fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, String> {
     // An existing directory is refused, including the source's own directory.
     std::fs::create_dir(output).map_err(|e| e.to_string())?;
@@ -28,13 +40,17 @@ fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, Stri
                     if block.invisible || block.text.trim().is_empty() {
                         continue;
                     }
-                    let draft = if operation == "text" {
+                    let draft = if matches!(operation, "text" | "insert") {
                         if block.editor_text.len() > 2048
                             || block.editor_text.split_whitespace().count() < 3
                         {
                             continue;
                         }
-                        let Some(value) = correction(&block.editor_text) else {
+                        let Some(value) = (if operation == "insert" {
+                            insertion(&block.editor_text)
+                        } else {
+                            correction(&block.editor_text)
+                        }) else {
                             continue;
                         };
                         Some(value)
@@ -56,7 +72,7 @@ fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, Stri
         }
     }
     let Some((page, index, rect, draft)) = candidate else {
-        let reason = if operation == "text" {
+        let reason = if matches!(operation, "text" | "insert") {
             "no_eligible_text_sample"
         } else {
             "no_native_editable_text"
@@ -77,7 +93,7 @@ fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, Stri
         (rect[2], rect[3]),
     ] {
         for (dx, dy) in [(0., 0.), (3., 2.)] {
-            if operation == "text" && dx != 0. {
+            if matches!(operation, "text" | "insert") && dx != 0. {
                 continue;
             }
             let p = geometry.user_to_view((x + dx) as f32, (y + dy) as f32);
@@ -90,7 +106,7 @@ fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, Stri
         }
     }
     let result = match operation {
-        "text" => editor.rewrite(page, index, draft.as_deref(), &Default::default()),
+        "text" | "insert" => editor.rewrite(page, index, draft.as_deref(), &Default::default()),
         "move" => editor.move_block(page, index, [3., 2.]),
         "delete" => editor.delete_text_block(page, index),
         _ => return Err("Unknown operation".into()),
@@ -98,6 +114,8 @@ fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, Stri
     if let Err(message) = result {
         let category = if message.contains("ne contient pas tous") {
             "missing_font"
+        } else if message.contains("recouvrirait") {
+            "overlap"
         } else if message.contains("clipping") {
             "clipping"
         } else {
@@ -121,26 +139,30 @@ fn exercise(source: &Path, output: &Path, operation: &str) -> Result<Value, Stri
     let reopened = Editor::open(&output.join("result.pdf"))?;
     let extracted = reopened.text(page)?;
     let compact = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-    let text_matches = if let Some(expected) = draft {
-        let expected = compact(&expected);
+    let (text_matches, words_match) = if let Some(expected) = draft {
         let all = reopened
             .blocks(page)?
             .into_iter()
-            .map(|b| compact(&b.editor_text))
-            .collect::<String>();
-        Some(all.contains(&expected))
+            .map(|b| b.editor_text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let words = |s: &str| format!(" {} ", s.split_whitespace().collect::<Vec<_>>().join(" "));
+        (
+            Some(compact(&all).contains(&compact(&expected))),
+            Some(words(&all).contains(&words(&expected))),
+        )
     } else {
-        None
+        (None, None)
     };
     Ok(
-        json!({"status":"ok", "text_matches":text_matches, "page":page, "mask_view":mask, "pages":reopened.info.pages.len(), "undo_exact":true, "redo_exact":true, "reopened":true, "characters_after":extracted.plain_text().chars().count()}),
+        json!({"status":"ok", "text_matches":text_matches,"words_match":words_match, "page":page, "mask_view":mask, "pages":reopened.info.pages.len(), "undo_exact":true, "redo_exact":true, "reopened":true, "characters_after":extracted.plain_text().chars().count()}),
     )
 }
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 3 {
-        eprintln!("Usage: fidelity_probe source.pdf new-output-directory move|delete|text");
+        eprintln!("Usage: fidelity_probe source.pdf new-output-directory move|delete|text|insert");
         std::process::exit(2);
     }
     let started = std::time::Instant::now();

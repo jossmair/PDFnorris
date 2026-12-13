@@ -136,3 +136,21 @@ restent actifs. Cette modification interne n'ajoute aucune dépendance.
 Exécuter `cargo test --locked --test text_fragments` avant tout remplacement
 du moteur. Vérifier également l'édition répétée après réouverture et les
 titres dont la ponctuation est placée indépendamment.
+
+### Espacement et ajouts dans les lignes à positionnement explicite
+
+Certains sous-ensembles de polices déclarent une espace de largeur nulle.
+Dans `text.rs`, `measured_gap` estime l’espace à partir des intervalles
+entre mots du document. La mesure et le dessin doivent tous deux utiliser
+ce même espacement. Pour une ligne compatible dessinée par un seul
+opérateur `TJ`, `positioned_words` conserve les chaînes et le crénage
+des mots inchangés. Le moteur vérifie l’encodage des nouveaux mots et
+la commande qui repositionne le texte suivant avant d’utiliser cette voie.
+
+Dans `text_regions.rs`, lors de la recomposition simple, le moteur
+refuse une ligne supplémentaire détectée sur la ligne de base d’un bloc
+voisin. Cette protection ne détecte pas tous les conflits avec les images,
+les dessins ou les textes tournés. Vérifier `cargo test --locked --test
+text_fragments` lors du prochain portage.
+
+La conservation du crénage couvre aussi une ligne de paragraphe lorsque l’ajout tient dans la largeur disponible.

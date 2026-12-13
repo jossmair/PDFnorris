@@ -1,5 +1,33 @@
 # Validation de PDFnorris
 
+## V1.19 — Espacement et édition de texte · 13 décembre 2026
+
+Windows x64, application 1.0.19. Deux passages sur la même cohorte privée de 469 PDF, vérifiée localement par empreintes SHA-256. Chaque passage cherche un bloc visible d’au moins trois mots et d’au plus 2 048 octets dans les trois premières pages. La correction remplace une lettre comme en V1.17. L’insertion répète après la première espace un mot de deux à six lettres déjà présent dans le bloc. Les sélections de blocs peuvent donc différer. Le banc exerce le moteur natif sans le remplacement de polices Windows de l’interface.
+
+| Contrôle | Correction | Insertion |
+| --- | ---: | ---: |
+| Hors scénario | 86 | 89 |
+| Refus sans modification | 4 | 82 |
+| Copies enregistrées et rouvertes | 379 | 298 |
+| Mots attendus après réouverture | 378 | 296 |
+| Contrôle historique strict réussi | 375 | 60 |
+| Différence inattendue | 1 | 236 |
+| Texte différent hors blancs, catégorie distincte | 0 | 1 |
+| Erreur du contrôle indépendant | 3 | 1 |
+| Médiane / P95 en secondes | 0,532 / 2,297 | 0,422 / 1,922 |
+
+Les contrôles de rendu PDFium et de structure pypdf reprennent le protocole V1.17 ci-dessous. Le contrôle historique du texte ignore les blancs. Le contrôle supplémentaire des mots tolère des changements de nombre de blancs ou de sauts de ligne entre deux mots, mais signale deux mots fusionnés. Une copie rouverte ne garantit donc pas à elle seule une modification fidèle.
+
+Les quatre refus de correction concernent une police indisponible. Pour les insertions, 65 refus concernent les polices, 14 un chevauchement et 3 d’autres causes. Une correction classée en erreur de contrôle présente aussi un écart de texte. Une insertion classée en différence inattendue conserve les lettres mais échoue au contrôle des mots. Les durées incluent la concurrence du banc.
+
+**Limites de la comparaison.** L’ajout d’un mot peut étendre la ligne au-delà du rectangle initial ou créer une nouvelle ligne. Tout dépassement du seuil hors cadre reste signalé. Pour distinguer ce phénomène du déplacement des voisins, PyMuPDF vérifie aussi que chaque caractère non blanc initialement hors cadre sur la page éditée est retrouvé avec sa police, ses attributs, sa couleur, sa taille au centième de point et son origine à 0,05 point près sur chaque axe. Chaque occurrence ne compte qu’une fois. Ce contrôle complémentaire ne garantit ni l’absence de superposition, ni la préservation des dessins.
+
+Sur les copies où des caractères voisins étaient mesurables, tous ont été retrouvés dans 321 corrections sur 321 et 249 insertions sur 249. Les 58 autres corrections et 49 autres insertions n’avaient aucun voisin mesurable. Dans le cadre initial, le nombre de lignes reste identique pour seulement 137 insertions sur 298. Ces mesures ne reclassent aucun écart en réussite.
+
+**Tests automatisés.** Formatage, Clippy, 337 tests Rust réussis, aucun échec, un diagnostic DOCX privé ignoré. Onze tests de texte fragmenté couvrent notamment les espaces de largeur nulle, les ajouts sur une ligne courte d’un paragraphe, les fins de ligne et les chevauchements. RustSec signale zéro vulnérabilité connue et six avertissements de maintenance. L’installateur a été testé en dossier isolé et le ZIP vérifié par comparaison des fichiers extraits.
+
+**Reproduction.** Reprendre les commandes V1.17 avec la même cohorte et des sorties distinctes pour `--phase text` et `--phase insert`, puis passer les deux dossiers à `scripts/check_text_layout.py --sources $corpus --results $corrections $insertions`. Seuls les comptes agrégés sont publics.
+
 ## V1.18 — Sélection des traits · 13 décembre 2026
 
 Windows x64, application 1.0.18. Le test egui `selected_diagonal_follows_the_segment_without_a_box` inspecte les formes dessinées. Il vérifie que le segment orange joint les extrémités et qu’aucun contour quadrilatéral fermé ne l’accompagne.

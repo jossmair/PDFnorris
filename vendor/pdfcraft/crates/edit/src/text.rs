@@ -1832,11 +1832,37 @@ thread_local! {
     pub(crate) static SOURCE_SPACE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn source_space(doc: &Document, fonts: &Dict, metrics: &Metrics) -> f64 {
+// Some subsets declare a space of width zero and place each word with TJ.
+// Recover the typical gap in em, ignoring column breaks and kerning.
+fn measured_gap(line: &TextLine) -> Option<f64> {
+    if !line.upright() {
+        return None;
+    }
+    let state = &line.origin.state;
+    let size = state.font.as_ref()?.1;
+    let tm = Matrix(line.origin.tm).then(&Matrix(line.origin.ctm)).0;
+    let scale = tm[0].hypot(tm[1]) * state.scale;
+    let mut gaps: Vec<_> = line
+        .ink
+        .windows(2)
+        .map(|pair| ((pair[1][0] - pair[0][2]) / scale - state.char_spacing - state.word_spacing) / size)
+        .filter(|gap| (0.18..=0.6).contains(gap))
+        .collect();
+    if gaps.is_empty() {
+        return None;
+    }
+    let mid = gaps.len() / 2;
+    Some(*gaps.select_nth_unstable_by(mid, f64::total_cmp).1)
+}
+
+fn source_space(doc: &Document, fonts: &Dict, metrics: &Metrics, source: &TextLine) -> f64 {
     #[cfg(test)]
     SOURCE_SPACE_CALLS.with(|c| c.set(c.get().saturating_add(1)));
-    let width = |m: &Metrics| m.encode(" ").map(|b| m.codes(&b).iter().map(|(c, _)| m.width(*c)).sum::<f64>());
+    let width = |m: &Metrics| m.encode(" ").map(|b| m.codes(&b).iter().map(|(c, _)| m.width(*c)).sum::<f64>()).filter(|w| w.is_finite() && *w > 0.0);
     if let Some(w) = width(metrics) {
+        return w;
+    }
+    if let Some(w) = measured_gap(source) {
         return w;
     }
     let family = metrics.base_font.rsplit('+').next().unwrap_or(&metrics.base_font);
@@ -1853,8 +1879,14 @@ fn source_space(doc: &Document, fonts: &Dict, metrics: &Metrics) -> f64 {
     0.33
 }
 
+fn needs_positioned_space(metrics: &Metrics, text: &str) -> bool {
+    text.contains(' ') && metrics.encode(" ").is_some_and(|bytes| metrics.codes(&bytes).iter().all(|(code, _)| metrics.width(*code) <= 0.0))
+}
+
 fn source_width(metrics: &Metrics, text: &str, size: f64, space: f64, char_spacing: f64, word_spacing: f64) -> f64 {
-    if let Some(bytes) = metrics.encode(text) {
+    if let Some(bytes) = metrics.encode(text)
+        && !needs_positioned_space(metrics, text)
+    {
         // PDF word spacing applies only to single-byte code 32, even for a Unicode space.
         return metrics
             .codes(&bytes)
@@ -1873,7 +1905,9 @@ fn source_width(metrics: &Metrics, text: &str, size: f64, space: f64, char_spaci
 }
 
 fn source_show(metrics: &Metrics, text: &str, size: f64, space: f64, char_spacing: f64, word_spacing: f64) -> Result<Vec<Op>, EditError> {
-    if let Some(bytes) = metrics.encode(text) {
+    if let Some(bytes) = metrics.encode(text)
+        && !needs_positioned_space(metrics, text)
+    {
         return Ok(vec![Op::new("Tj", vec![Object::String(PdfString::literal(bytes))])]);
     }
     let unencoded_nbsp = text.contains('\u{a0}') && metrics.encode("\u{a0}").is_none();
@@ -1958,7 +1992,7 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
             metrics,
             &shown,
             target.origin.state.font.as_ref().map_or(target.size, |(_, size)| *size),
-            source_space(doc, &fonts_res, metrics),
+            source_space(doc, &fonts_res, metrics, &target),
             target.origin.state.char_spacing,
             target.origin.state.word_spacing,
         )?),
@@ -2466,6 +2500,91 @@ fn insert_adjustment(parts: &mut Vec<Object>, index: usize, end: usize, delta: f
     Some(())
 }
 
+// Keep original word strings and their kerning when a producer positions
+// words with TJ numbers. Only rebuild the changed middle of the run.
+fn positioned_words(op: &Op, m: &Metrics, source: &TextLine, draft: &str) -> Option<(Op, f64)> {
+    let [Object::Array(parts)] = op.operands.as_slice() else { return None };
+    if !op.is("TJ")
+        || parts.len() > 16384
+        || draft.is_empty()
+        || draft.trim() != draft
+        || draft.contains("  ")
+        || draft.chars().any(|c| c.is_whitespace() && c != ' ')
+    {
+        return None;
+    }
+    let mut words = Vec::new();
+    let mut gaps = Vec::new();
+    let mut start = 0;
+    for (i, item) in parts.iter().enumerate() {
+        if matches!(item, Object::String(_)) {
+            continue;
+        }
+        let n = item.as_f64()?;
+        if !(-600.0..=120.0).contains(&n) {
+            return None;
+        }
+        if n < -200.0 {
+            words.push(&parts[start..i]);
+            gaps.push(item);
+            start = i + 1;
+        }
+    }
+    words.push(&parts[start..]);
+    let old: Vec<_> = source.text.split(' ').collect();
+    if words.len() != old.len() || gaps.is_empty() {
+        return None;
+    }
+    for (word, expected) in words.iter().zip(&old) {
+        let decoded: String = word
+            .iter()
+            .filter_map(|v| match v {
+                Object::String(b) => Some(m.decode(&b.bytes)),
+                _ => None,
+            })
+            .collect();
+        if decoded.is_empty() || decoded != *expected {
+            return None;
+        }
+    }
+    let new: Vec<_> = draft.split(' ').collect();
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let gap = measured_gap(source)?;
+    let mut out = Vec::new();
+    for (i, word) in new.iter().enumerate() {
+        let index = if i < prefix {
+            Some(i)
+        } else if i >= new.len() - suffix {
+            Some(old.len() - (new.len() - i))
+        } else {
+            None
+        };
+        if i > 0 {
+            let previous = if i <= prefix { Some(i - 1) } else { index.and_then(|j| j.checked_sub(1)) };
+            out.push(previous.and_then(|k| gaps.get(k)).map_or_else(|| pdfcraft_content::num(-gap * 1000.), |v| (*v).clone()));
+        }
+        if let Some(j) = index {
+            out.extend_from_slice(words[j]);
+        } else {
+            let bytes = m.encode(word)?;
+            if m.decode(&bytes) != *word || m.codes(&bytes).iter().any(|(code, _)| m.width(*code) <= 0.) {
+                return None;
+            }
+            out.push(Object::String(PdfString::literal(bytes)));
+        }
+    }
+    let mut width = 0.;
+    for item in &out {
+        if let Object::String(b) = item {
+            width += m.codes(&b.bytes).iter().map(|(code, _)| m.width(*code)).sum::<f64>();
+        } else {
+            width -= item.as_f64()? / 1000.;
+        }
+    }
+    Some((Op::new("TJ", vec![Object::Array(out)]), width))
+}
+
 fn correct_native_run(
     doc: &mut Document,
     page: &pdfcraft_model::Page,
@@ -2478,9 +2597,11 @@ fn correct_native_run(
         return Ok(false);
     }
     let original = &block.editor_text;
-    let Some(at) = original.char_indices().zip(draft.chars()).find_map(|((i, a), b)| (a != b).then_some(i)) else {
+    if original == draft {
         return Ok(false);
-    };
+    }
+    // A pure append or truncation has no differing pair in the zipped prefix.
+    let at = original.char_indices().zip(draft.chars()).find_map(|((i, a), b)| (a != b).then_some(i)).unwrap_or(original.len().min(draft.len()));
     let mut end = original.len();
     let mut new_end = draft.len();
     for (a, b) in original[at..].chars().rev().zip(draft[at..].chars().rev()) {
@@ -2492,10 +2613,11 @@ fn correct_native_run(
     }
     let old = &original[at..end];
     let replacement = &draft[at..new_end];
-    if old.len() > 128 || old.chars().count() != replacement.chars().count() || !old.chars().chain(replacement.chars()).all(char::is_alphabetic) {
+    let letters = old.chars().count() == replacement.chars().count() && old.chars().chain(replacement.chars()).all(char::is_alphabetic);
+    if old.len() > 128 || replacement.len() > 512 {
         return Ok(false);
     }
-    let Some((range, index)) = block.spans.iter().find(|(r, _)| r.contains(&at) && end <= r.end) else {
+    let Some((range, index)) = block.spans.iter().find(|(r, _)| r.start <= at && end <= r.end) else {
         return Ok(false);
     };
     let Some(line) = lines.get(*index) else { return Ok(false) };
@@ -2533,14 +2655,44 @@ fn correct_native_run(
         let run = &runs[pos];
         extra_ops.extend(run.extra_ops.iter().copied());
         let text = compact(&run.text);
-        if (joined.len()..joined.len() + text.len()).contains(&offset) {
+        if (joined.len()..joined.len() + text.len()).contains(&offset) || (!letters && line.ops.len() == 1 && offset == text.len()) {
             let Some((metrics, _)) = cache.get(&run.font) else { return Ok(false) };
             if run.actual_text || run.state.render_mode >= 3 || run.state.word_spacing < 0.0 || run.state.char_spacing < -0.003 * run.state.size.abs()
             {
                 return Ok(false);
             }
-            let Some(show) = ops.get(i).and_then(|op| corrected_show(op, metrics, &text, offset - joined.len(), replacement)) else {
-                return Ok(false);
+            let Some(op) = ops.get(i) else { return Ok(false) };
+            let direct = if letters { corrected_show(op, metrics, &text, offset - joined.len(), replacement) } else { None };
+            let show = if let Some(show) = direct {
+                show
+            } else {
+                let state = &run.state;
+                if line.ops.len() != 1
+                    || !line.upright()
+                    || !original[range.end..].is_empty() && !original[range.end..].starts_with('\n')
+                    || state.char_spacing != 0.
+                    || state.word_spacing != 0.
+                    || !ops[i + 1..].iter().find(|o| !o.is("Tf")).is_some_and(|o| o.is("Td") || o.is("Tm") || o.is("ET") || o.is("TD") || o.is("T*"))
+                {
+                    return Ok(false);
+                }
+                let edited_end = draft.len() - (original.len() - range.end);
+                let Some((show, width)) = positioned_words(op, metrics, line, &draft[range.start..edited_end]) else { return Ok(false) };
+                let x_scale = run.tm.then(&state.ctm).0[0] * state.scale * state.size;
+                let right = line.rect[0] + width * x_scale;
+                // Multi-line edits must stay within the paragraph; otherwise let
+                // the normal layout engine wrap the new text.
+                if (block.rows.len() > 1 && right > block.rect[2] + 0.5)
+                    || x_scale <= 0.
+                    || !right.is_finite()
+                    || right > (page.crop(doc)[2] - 36.).max(block.rect[2]) + 0.5
+                    || lines.iter().any(|other| {
+                        other.rect[0] >= line.rect[2] && other.rect[0] < right && other.rect[1] < line.rect[3] && other.rect[3] > line.rect[1]
+                    })
+                {
+                    return Ok(false);
+                }
+                show
             };
             patch = Some((i, show));
         }
@@ -2669,7 +2821,7 @@ fn rewrite_block_from(
     let visual_indic = metrics.as_ref().is_some_and(|m| m.visual_order) || first.visual_order;
     let indic_text = if visual_indic { crate::indic::to_visual(&flat) } else { flat.clone() };
     let reuse = style.family.is_none() && style.bold.is_none() && metrics.as_ref().is_some_and(|m| source_encodes(m, &indic_text));
-    let space = metrics.as_ref().map_or(0.33, |m| source_space(doc, &fonts_res, m));
+    let space = metrics.as_ref().map_or(0.33, |m| source_space(doc, &fonts_res, m, first));
     // The chosen style also determines the real Japanese fallback outlines and advances.
     let (family, bold, italic) = style.family.unwrap_or((source_family(&b.base_font), b.bold, b.italic));
     let bold = style.bold.unwrap_or(bold);

@@ -33,11 +33,43 @@ def letters(page):
     return glyphs, spaces, lines
 
 
-def measure(source, copy, page):
+def nearby_text(page, before, after, box):
+    # Check every original non-space glyph outside the edit, even when
+    # extraction order changes. Match each occurrence at most once.
+    remaining = Counter((c, style, round(x * 100), round(y * 100))
+                        for c, style, (x, y) in after)
+    left, top, right, bottom = box
+    checked = 0
+    rotation = page.rotation_matrix
+    for c, style, (x, y) in before:
+        point = fitz.Point(x, y) * rotation
+        if left - 2 <= point.x <= right + 2 and top - 2 <= point.y <= bottom + 2:
+            continue
+        checked += 1
+        key = (c, style, round(x * 100), round(y * 100))
+        if not remaining[key]:
+            key = next((candidate for dx in range(-5, 6) for dy in range(-5, 6)
+                        if remaining[candidate := (c, style, key[2] + dx, key[3] + dy)]), None)
+            if key is None:
+                return "neighbour_difference"
+        remaining[key] -= 1
+    return "neighbours_preserved" if checked else "no_neighbours"
+
+
+def measure(source, copy, page, record, insertion):
     with fitz.open(source) as a, fitz.open(copy) as b:
         before, spaces, lines = letters(a[page])
         after, new_spaces, new_lines = letters(b[page])
-    metrics = Counter()
+        status = nearby_text(a[page], before, after, record["mask_view"])
+    metrics = Counter({status: 1})
+    if insertion:
+        if record.get("words_match") and status == "neighbours_preserved":
+            metrics["words_and_neighbours"] += 1
+        if new_spaces == spaces + 1:
+            metrics["one_more_space"] += 1
+        if lines == new_lines:
+            metrics["same_line_count"] += 1
+        return metrics
     if spaces != new_spaces:
         metrics["space_count_changed"] += 1
     if lines != new_lines:
@@ -69,6 +101,7 @@ def main():
     reports = [json.loads((d / "report.json").read_text(encoding="utf8")) for d in args.results]
     shared = set.intersection(*({r["sha256"] for r in rows if r["status"] == "ok"} for rows in reports))
     for directory, rows in zip(args.results, reports):
+        insertion = json.loads((directory / "environment.json").read_text(encoding="utf8"))["phase"] == "insert"
         counts = Counter()
         common = Counter()
         for i, row in enumerate(rows, 1):
@@ -78,7 +111,7 @@ def main():
             if row["id"] != f"case-{i:04d}":
                 raise ValueError("Unexpected report order")
             try:
-                result = measure(files[row["sha256"]], directory / row["id"] / "result.pdf", row["page"])
+                result = measure(files[row["sha256"]], directory / row["id"] / "result.pdf", row["page"], row, insertion)
             except Exception:
                 counts["reader_error"] += 1
             else:

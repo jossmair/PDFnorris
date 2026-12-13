@@ -162,7 +162,7 @@ def main():
     ap.add_argument("--cohort", type=Path, help="Use exactly the input hashes from a previous report.json")
     ap.add_argument("--expect-fixtures", type=Path, help="Check every move result against the synthetic manifest")
     ap.add_argument("--timeout", type=int, default=90)
-    ap.add_argument("--phase", choices=["move", "delete", "text", "docx", "odt", "ocr"], default="move")
+    ap.add_argument("--phase", choices=["move", "delete", "text", "insert", "docx", "odt", "ocr"], default="move")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--compare", nargs=3)
     args = ap.parse_args()
@@ -228,7 +228,7 @@ def main():
         ident = f"case-{len(records)+1:04d}"
         dest = output / ident
         started = time.monotonic()
-        native = args.phase in {"move", "delete", "text"}
+        native = args.phase in {"move", "delete", "text", "insert"}
         command = [str(probe), str(source), str(dest), args.phase] if native else [str(probe), args.phase, str(source), str(dest)]
         record = run(command, args.timeout)
         record["id"] = ident
@@ -237,7 +237,7 @@ def main():
             record["source_unchanged"] = hashlib.file_digest(stream, "sha256").hexdigest() == digest
         # Diagnostic probes can contain source-derived error messages: omit those.
         record.pop("error", None)
-        if record.get("status") == "ok" and args.phase == "text":
+        if record.get("status") == "ok" and args.phase in {"text", "insert"}:
             if reader is None:
                 reader = multiprocessing.Pool(1, maxtasksperchild=40)
             task = reader.apply_async(text_comparison, (source, dest/"result.pdf", record))

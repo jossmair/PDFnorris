@@ -2,12 +2,23 @@ use pdfcraft_cos::{Dict, Object, Stream};
 use pdfnorris::document::Editor;
 
 fn source(content: &[u8]) -> Editor {
+    source_with_spacing(content, false)
+}
+
+fn source_with_spacing(content: &[u8], positioned: bool) -> Editor {
     let mut doc = pdfcraft_create::blank(420., 595., 1).unwrap();
     let page = pdfcraft_model::pages(&doc)[0].obj;
     let mut font = Dict::new();
     font.set(b"Type".to_vec(), Object::name("Font"));
     font.set(b"Subtype".to_vec(), Object::name("Type1"));
     font.set(b"BaseFont".to_vec(), Object::name("Helvetica"));
+    if positioned {
+        font.set(b"FirstChar".to_vec(), Object::Int(32));
+        font.set(b"LastChar".to_vec(), Object::Int(126));
+        let mut widths = vec![Object::Int(500); 95];
+        widths[0] = Object::Int(0);
+        font.set(b"Widths".to_vec(), Object::Array(widths));
+    }
     let mut fonts = Dict::new();
     fonts.set(b"F1".to_vec(), Object::Ref(doc.add(font)));
     let mut resources = Dict::new();
@@ -236,4 +247,87 @@ fn successive_corrections_preserve_the_anchor_after_reopening_and_undo() {
             assert!(rect.iter().zip(old_rect).all(|(a, b)| (a - b).abs() < 0.01));
         }
     }
+}
+
+#[test]
+fn zero_width_spaces_keep_real_word_gaps_after_reopening() {
+    let mut e = source_with_spacing(
+        b"BT /F1 12 Tf 50 500 Td [(Dans) -225 (le) -226 (triangle) -227 (rectangle)] TJ ET",
+        true,
+    );
+    let original = e.bytes.clone();
+    let draft = "Dans le triangle bleu";
+    e.rewrite(0, 0, Some(draft), &Default::default()).unwrap();
+    e.undo().unwrap();
+    assert_eq!(e.bytes, original);
+    e.redo().unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+    let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+    let ink = &lines[0].ink;
+    assert_eq!(ink.len(), 4);
+    for pair in ink.windows(2) {
+        let gap = pair[1][0] - pair[0][2];
+        assert!((gap - 2.712).abs() < 0.05, "gap {gap}");
+    }
+}
+
+#[test]
+fn longer_edits_preserve_positioned_words_before_and_after_the_change() {
+    let source_bytes =
+        b"BT /F1 12 Tf 50 500 Td [(Da) 4 (ns) -221 (le) -240 (triangle) -227 (bleu)] TJ ET";
+    for draft in [
+        "Dans le petit triangle bleu",
+        "Dans le triangle",
+        "Dans le triangle bleu fonce",
+        "Dans le cercle bleu",
+    ] {
+        let mut e = source_with_spacing(source_bytes, true);
+        e.rewrite(0, 0, Some(draft), &Default::default()).unwrap();
+        let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+        assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+        let raw = content_of(&reopened);
+        assert!(
+            raw.contains("-221") && raw.contains("-240") && raw.contains("(Da)"),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn a_new_row_cannot_cover_an_independent_question() {
+    let mut e=source(b"BT /F1 12 Tf 50 500 Td (Une consigne assez longue) Tj ET BT /F1 12 Tf 72 481 Td (Suite) Tj ET");
+    assert_eq!(e.blocks(0).unwrap().len(), 2);
+    let before = e.bytes.clone();
+    let result = e.rewrite(
+        0,
+        0,
+        Some("Une consigne\nassez longue"),
+        &Default::default(),
+    );
+    assert!(result.unwrap_err().contains("recouvrirait"));
+    assert_eq!(e.bytes, before);
+    assert!(!e.can_undo());
+    e.rewrite(0, 0, Some("Une consigne\nA"), &Default::default())
+        .unwrap();
+}
+
+#[test]
+fn inserting_a_word_in_a_short_row_keeps_the_next_row_and_its_kerning() {
+    let mut e = source_with_spacing(b"BT /F1 12 Tf 50 500 Td [(Da) 4 (ns) -221 (le) -240 (triangle)] TJ 0 -16 Td [(Une) -223 (autre) -228 (ligne) -216 (plus) -221 (longue)] TJ ET",true);
+    let original = e.blocks(0).unwrap()[0].editor_text.clone();
+    assert!(original.contains("\nUne autre"));
+    let draft = original.replace("le triangle", "le petit triangle");
+    e.rewrite(0, 0, Some(&draft), &Default::default()).unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    let raw = content_of(&reopened);
+    assert_eq!(reopened.blocks(0).unwrap()[0].editor_text, draft);
+    assert!(
+        raw.contains("(Da)")
+            && raw.contains("-240")
+            && raw.contains(
+                "0 -16 Td [(Une) -223 (autre) -228 (ligne) -216 (plus) -221 (longue)] TJ ET"
+            ),
+        "{raw}"
+    );
 }

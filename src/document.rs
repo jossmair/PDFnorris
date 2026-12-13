@@ -748,7 +748,12 @@ impl Editor {
         }
         self.change(false, |d| {
             let result = pdfcraft_edit::rewrite_block(d, page, block, text, style)
-                .map_err(|e| format!("Modification refusée, police ou structure non prise en charge : {e}. Vous pouvez choisir explicitement une autre police."))?;
+                .map_err(|e| {
+                    if e.to_string().contains("new row overlaps adjacent text") {
+                        return "La nouvelle ligne recouvrirait le texte suivant. Raccourcissez la phrase ou déplacez le bloc suivant pour libérer de la place.".to_owned();
+                    }
+                    format!("Modification refusée, police ou structure non prise en charge : {e}. Vous pouvez choisir explicitement une autre police.")
+                })?;
             if let Some(font) = result.substituted {
                 return Err(format!("La police {font} ne contient pas tous les caractères demandés. Aucun changement appliqué. Choisissez explicitement une autre police."));
             }
