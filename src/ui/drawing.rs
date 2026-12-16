@@ -98,6 +98,26 @@ fn user_bounds(items: &[Item]) -> [f64; 4] {
             },
         )
 }
+// At low zoom the two handles may overlap. Use the nearest endpoint;
+// picking the first match makes a short line impossible to resize from its tip.
+fn nearest_handle(points: &[Pos2], point: Pos2, radius: f32) -> Option<usize> {
+    points
+        .iter()
+        .enumerate()
+        .map(|(index, pos)| (index, pos.distance_sq(point)))
+        .filter(|(_, distance)| *distance < radius * radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(index, _)| index)
+}
+
+#[test]
+fn short_strokes_have_two_reachable_endpoints() {
+    let ends = [Pos2::ZERO, Pos2::new(4., 4.)];
+    assert_eq!(nearest_handle(&ends, Pos2::new(1., 1.), 9.), Some(0));
+    assert_eq!(nearest_handle(&ends, Pos2::new(3., 3.), 9.), Some(1));
+    assert_eq!(nearest_handle(&ends, Pos2::new(15., 4.), 9.), None);
+}
+
 fn distance(item: &Item, p: &PageInfo, point: Pos2) -> f32 {
     if item.drawing.kind == Kind::FilledRectangle && bounds(&item.drawing, p).contains(point) {
         return 0.;
@@ -128,7 +148,7 @@ fn distance(item: &Item, p: &PageInfo, point: Pos2) -> f32 {
         .map(|s| segment(s[0], s[1]))
         .fold(f32::INFINITY, f32::min)
 }
-fn hit(item: &Item, p: &PageInfo, point: Pos2, tolerance: f32) -> bool {
+pub(super) fn hit(item: &Item, p: &PageInfo, point: Pos2, tolerance: f32) -> bool {
     distance(item, p, point) < tolerance + item.drawing.view_width(p) as f32 / 2.
 }
 fn closest(items: &[Item], p: &PageInfo, point: Pos2, tolerance: f32) -> Option<Item> {
@@ -401,9 +421,11 @@ impl App {
                     .contains(point);
             if current
                 || group
-                || self
-                    .drawing_items(page)
-                    .is_ok_and(|items| items.iter().any(|i| hit(i, p, point, 6. / self.zoom)))
+                || self.drawing_items(page).is_ok_and(|items| {
+                    closest(&items, p, point, 6. / self.zoom).is_some_and(|item| {
+                        self.tool != Tool::Select || item.drawing.kind == Kind::Line
+                    })
+                })
             {
                 if self.finish_text() {
                     self.inline = None;
@@ -421,7 +443,7 @@ impl App {
         self.drawing.drag = None;
         false
     }
-    fn drawing_items(&mut self, page: usize) -> Result<Vec<Item>> {
+    pub(super) fn drawing_items(&mut self, page: usize) -> Result<Vec<Item>> {
         let editor = self
             .editor
             .as_ref()
@@ -1075,9 +1097,7 @@ impl App {
                         } else {
                             vec![selected_bounds.left_top(), selected_bounds.right_bottom()]
                         };
-                        points
-                            .iter()
-                            .position(|q| q.distance(start) < 9. / self.zoom)
+                        nearest_handle(&points, start, 9. / self.zoom)
                     } else {
                         None
                     };
@@ -1087,7 +1107,7 @@ impl App {
                     {
                         self.drawing.selected.clone()
                     } else {
-                        closest(&items, p, start, 7. / self.zoom)
+                        closest(&items, p, start, 6. / self.zoom)
                             .into_iter()
                             .collect()
                     };

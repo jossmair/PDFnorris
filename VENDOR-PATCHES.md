@@ -1,9 +1,103 @@
 # Correctifs locaux du moteur
 
+## 16 décembre 2026 · ajustement d’un mot ajouté
+
+Dans `text.rs` et `text_regions.rs`, le calcul de largeur accepte aussi les
+espaces insécables et certains signes courants, ainsi qu’une approche
+initiale négative jusqu’à 0,005 em. Le dernier recours sur une ligne simple
+tolère un espacement de mots de 0,02 em en valeur absolue et le remet à
+l’échelle avec le corps. Le soulignement ne doit pas compter cet espace deux fois.
+
+Le seuil de 18 points tolère un arrondi de 0,005 point. Quand le corps
+préféré ne tient pas, le texte courant peut descendre de 90 à 86 % de
+largeur horizontale. La réduction du corps reste limitée à 8 % pour le
+texte courant et à 20 % pour les titres, avec un minimum de 10 points pour
+cette réduction. La forme des lettres peut donc varier. Aucun changement
+d’API. Tests de réouverture dans `tests/text_fragments.rs`.
+
+
+## 16 décembre 2026 · lignes isolées et espaces terminaux
+
+`text.rs` et `text_regions.rs` partagent le calcul de dernier recours pour
+un mot ajouté. Il accepte aussi les fragments alignés de même corps et
+conserve leurs ressources de police. La réduction du corps est plafonnée
+à 8 % sous 18 points, sans descendre sous 10 points, et à 20 % à partir
+de 18 points. Les tailles déjà inférieures à 10 points restent intactes.
+Ces bornes ne concernent pas l’échelle horizontale. Les espaces ordinaires
+en fin de ligne explicite sont conservés pour ne pas souder deux mots
+portés par des objets distincts. Voir les tests dans `tests/text_fragments.rs`.
+
+## 16 décembre 2026 · troisième passe sur les grands titres
+
+Dans `text_regions.rs`, en dernier recours pour un seul mot ajouté, une ligne
+homogène de 24 points ou plus peut réduire le corps de 20 % au maximum.
+La règle conserve la ressource de police et la ligne de base. Elle exclut
+les réglages explicites, les changements de police et les fragments en
+exposant. Le calcul distingue les intervalles entre glyphes de la fin de ligne.
+L’ajustement d’approche admet aussi les apostrophes courbes, les tirets
+typographiques et les guillemets français encodables en un seul code.
+
+## 16 décembre 2026 · seconde passe sur les retours à la ligne
+
+Dans `text_regions.rs`, une ligne centrée peut désormais occuper les deux
+côtés de la colonne si chaque ligne possède un seul fragment et si l’écart
+entre son centre et celui du bloc reste inférieur ou égal au quart du corps
+de référence. Un retrait asymétrique peut correspondre à un ornement
+extérieur à la couche de texte. Dans ce cas, le calcul conserve la largeur
+disponible depuis le départ de la ligne.
+
+Dans `text.rs`, `fit_tracking` mutualise l’ajustement des lignes simples et
+des fragments. Si les réglages précédents ne suffisent pas pour un mot ajouté,
+la réduction d’approche peut atteindre 0,030 em avec une échelle horizontale
+minimale de 90 %, ou 0,035 em et 86 % à partir de 20 points de hauteur.
+Ces bornes s’appliquent à l’ajustement de la ligne, en plus de la transformation
+du document. La hauteur et la police restent celles de la source. Une insertion
+peut donc modifier la largeur des lettres. Au-delà des bornes, le moteur
+conserve le comportement de retour à la ligne ou de débordement.
+
+## 16 décembre 2026 · insertion et polices incorporées
+
+Correctifs locaux de PDFnorris dans `pdfcraft-edit`, sans changement d’API.
+
+- `text_regions.rs` recherche un seul sous-ensemble capable de coder le mot
+  ajouté. Il privilégie le fragment voisin sur la même ligne ou une occurrence
+  du mot dans le paragraphe. Les commandes de police explicites gardent la priorité.
+- Pour une modification sur une seule ligne, les symboles privés des autres
+  lignes peuvent rester dans leurs opérateurs natifs. Ce traitement est limité
+  aux blocs sans portée marquée. Il ne crée pas de glyphe absent.
+- La recomposition peut reporter des mots sur plusieurs lignes continues.
+  Elle annule les reports si la dernière ligne ne peut les accueillir.
+  La réduction d’approche tient compte de chaque fragment et reste limitée
+  à 0,025 em en cas d’allongement, 0,020 em sinon.
+- `text.rs` effectue la composition dans le repère du texte pour les blocs
+  verticaux à polices multiples avec un axe commun, sans mise en forme imposée.
+  Les matrices PDF conservent la rotation de départ.
+
+Tests dans `tests/text_fragments.rs`. Les mesures du banc d’insertion
+figurent dans `VALIDATION.md`. Le moteur peut encore dépasser le cadre
+quand le texte ajouté excède la place disponible.
+
 Base applicative : PDFnorris V1.05, commit `8ca41a9e3d8eaa94d61b4732fe8203bab802e76a`.
 Le paquet fournisseur annonce `pdfcraft-edit 0.9.0`. Le commit amont exact de
 l’ensemble de ce snapshot vendored n’est pas établi par cette passe ; ne pas
 confondre la base applicative avec un commit PdfCraft amont.
+
+## Remplacement de texte et espaces · 14 décembre 2026
+
+Correctif local de PDFnorris dans `crates/edit/src/text.rs` et
+`crates/edit/src/text_regions.rs`, sans changement de l’API de PdfCraft.
+Le moteur mesure aussi les remplacements de longueur constante. Pour ces
+corrections, il conserve les proportions des lettres et peut resserrer
+l’approche de 0,02 em au maximum sur une ligne homogène. Si cette marge
+ne suffit pas, la recomposition normale reste prioritaire. Les insertions
+plus longues gardent leurs propres bornes. Le moteur conserve le retrait
+et les espaces intérieurs dans le chemin simple. Il ne crée plus de ligne
+vide avant un premier mot trop large dans le chemin multistyle.
+
+Le signalement de police de remplacement concerne les glyphes réécrits.
+Une ligne conservée avec ses opérateurs natifs ne doit pas à elle seule
+bloquer la correction d’une autre ligne. Les tests de réouverture et
+d’historique se trouvent dans `tests/text_fragments.rs`.
 
 ## Suppression groupée de paragraphes
 

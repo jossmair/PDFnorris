@@ -2,6 +2,40 @@
 
 use super::*;
 
+struct RowFit {
+    measured: f64,
+    scale: f64,
+    tracking: f64,
+    size_factor: f64,
+}
+
+// Resolve ambiguous shared prefixes at a word boundary, including UTF-8.
+pub(super) fn inserted_word(old: &str, new: &str) -> Option<std::ops::Range<usize>> {
+    let extra = new.len().checked_sub(old.len())?;
+    if !(1..=512).contains(&extra) {
+        return None;
+    }
+    let prefix = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    let suffix = old.bytes().rev().zip(new.bytes().rev()).take_while(|(a, b)| a == b).count();
+    let first = old.len() - suffix;
+    if first > prefix {
+        return None;
+    }
+    for start in (first..=prefix.min(first + 512)).rev() {
+        let Some(insert) = new.get(start..start + extra) else { continue };
+        let word = insert.trim_matches(' ');
+        if word.is_empty() || word.contains(char::is_whitespace) {
+            continue;
+        }
+        let left = start + insert.len() - insert.trim_start_matches(' ').len();
+        let right = left + word.len();
+        if (left == 0 || new[..left].ends_with(char::is_whitespace)) && (right == new.len() || new[right..].starts_with(char::is_whitespace)) {
+            return Some(left..right);
+        }
+    }
+    None
+}
+
 fn same_plane(a: &TextLine, b: &TextLine) -> bool {
     let at = Matrix(a.origin.tm).then(&Matrix(a.origin.ctm));
     let bt = Matrix(b.origin.tm).then(&Matrix(b.origin.ctm));
@@ -446,9 +480,107 @@ pub(super) fn rewrite_styled_block_extra(
         block.rect[2] - block.rect[0]
     };
     let width = style.width.unwrap_or(natural).clamp(1.0, 14_400.0);
+    // A word inserted between a label and its body may inherit a subset
+    // containing only the label's glyphs. Choose one native face for the
+    // complete new word. Never change the resource for surviving characters.
+    if data.is_none()
+        && *style == BlockStyle::default()
+        && let Some(insert) = inserted_word(&block.editor_text, draft)
+    {
+        let word = &draft[insert.clone()];
+        let covers = |index: usize| lines.get(index).and_then(|l| metrics.get(&l.font)).is_some_and(|m| source_encodes(m, word));
+        if let Some((_, inherited)) = styled_spans.iter().find(|(r, index)| r.start < insert.end && insert.start < r.end && !covers(*index))
+            && let Some(source) = lines.get(*inherited)
+        {
+            // Prefer a neighbour on this baseline. A repeated word can also
+            // use its own subset from another run in the same paragraph.
+            let candidate = styled_spans
+                .iter()
+                .filter_map(|(range, index)| {
+                    let other = lines.get(*index)?;
+                    let distance = insert.start.saturating_sub(range.end).max(range.start.saturating_sub(insert.end));
+                    let adjacent = distance <= 1 && (source.origin.baseline - other.origin.baseline).abs() <= source.size * 0.25;
+                    let repeated = other.text.split_whitespace().any(|w| w == word);
+                    if !(adjacent || repeated) || !covers(*index) || !same_plane(source, other) || invisible(source) != invisible(other) {
+                        return None;
+                    }
+                    Some((!adjacent, !repeated, distance, *index))
+                })
+                .min();
+            if let Some((_, _, _, index)) = candidate {
+                let mut adjusted = Vec::new();
+                for (range, old) in styled_spans {
+                    if range.end <= insert.start || range.start >= insert.end {
+                        adjusted.push((range, old));
+                        continue;
+                    }
+                    if range.start < insert.start {
+                        adjusted.push((range.start..insert.start, old));
+                    }
+                    adjusted.push((range.start.max(insert.start)..range.end.min(insert.end), index));
+                    if range.end > insert.end {
+                        adjusted.push((insert.end..range.end, old));
+                    }
+                }
+                styled_spans = adjusted;
+            }
+        }
+    }
+    // A symbolic font can decode a bullet without a reverse Unicode
+    // mapping. Scope a single-row edit to that row, keeping other operators
+    // native. Choose the inserted word's face before narrowing the scope.
+    let mut isolated;
+    let mut draft = draft;
+    let mut block = block;
+    let mut first = first;
+    let mut width = width;
+    let private = |c: char| ('\u{e000}'..='\u{f8ff}').contains(&c);
+    if block.rows.len() > 1
+        && data.is_none()
+        && extras.is_empty()
+        && *style == BlockStyle::default()
+        && block.lines.iter().all(|i| lines.get(*i).is_some_and(|l| l.scope.is_none()))
+        && block.editor_text.chars().any(private)
+    {
+        let old: Vec<_> = block.editor_text.split('\n').collect();
+        let new: Vec<_> = draft.split('\n').collect();
+        let mut changed = old.iter().zip(&new).enumerate().filter(|(_, (a, b))| a != b);
+        if old.len() == block.rows.len()
+            && old.len() == new.len()
+            && let Some((i, (before, after))) = changed.next()
+            && changed.next().is_none()
+            && !after.is_empty()
+            && let Some(rect) = row_rect(&block.rows[i], lines)
+            && let Some(anchor) = block.rows[i].first().and_then(|index| lines.get(*index))
+            && !before.chars().any(private)
+        {
+            let start: usize = old[..i].iter().map(|s| s.len() + 1).sum();
+            isolated = block.clone();
+            isolated.rows = vec![block.rows[i].clone()];
+            isolated.lines = block.rows[i].clone();
+            isolated.rect = rect;
+            isolated.text = before.to_string();
+            isolated.editor_text = before.to_string();
+            isolated.spans.clear();
+            styled_spans = styled_spans
+                .into_iter()
+                .filter_map(|(r, index)| {
+                    let left = r.start.max(start);
+                    let right = r.end.min(start + after.len());
+                    (left < right).then(|| (left - start..right - start, index))
+                })
+                .collect();
+            first = anchor;
+            block = &isolated;
+            draft = after;
+            width = (p.crop(doc)[2] - 36.0 - rect[0]).max(rect[2] - rect[0]).clamp(1.0, 14_400.0);
+        }
+    }
     // Each tuple is a character, its source style and an encodable resource name.
     let mut chars = Vec::new();
-    let mut substituted = None;
+    // Planning can inspect fonts for rows that ultimately retain their
+    // native operators. Report substitutions only for emitted glyphs.
+    let mut substitutions = HashMap::new();
     let mut fallback_names: std::collections::BTreeMap<(String, char), String> = std::collections::BTreeMap::new();
     let mut full_faces: HashMap<String, String> = HashMap::new();
     let mut programs: HashMap<String, Option<std::sync::Arc<Vec<u8>>>> = HashMap::new();
@@ -527,7 +659,7 @@ pub(super) fn rewrite_styled_block_extra(
                         .and_then(|f| doc.resolve(f).as_dict().cloned())
                         .ok_or_else(|| EditError::Invalid("the fallback font could not be loaded".into()))?;
                     metrics.insert(name.clone(), Metrics::from_dict(doc, &dict));
-                    substituted = Some(fallback.family.to_string());
+                    substitutions.insert(name.clone(), fallback.family.to_string());
                     fallback_names.insert(key, name.clone());
                     name
                 } else {
@@ -540,7 +672,7 @@ pub(super) fn rewrite_styled_block_extra(
                     f.set(b"Encoding".to_vec(), Object::name("WinAnsiEncoding"));
                     metrics.entry(name.clone()).or_insert_with(|| Metrics::from_dict(doc, &f));
                     fonts.set(name.clone().into_bytes(), Object::Dict(f));
-                    substituted = Some(base.to_string());
+                    substitutions.insert(name.clone(), base.to_string());
                     name
                 }
             };
@@ -639,14 +771,33 @@ pub(super) fn rewrite_styled_block_extra(
     let mut row = Vec::new();
     let mut row_width = 0.0;
     let plain = data.is_none() && extras.is_empty() && BlockStyle { ranges: Vec::new(), ..style.clone() } == BlockStyle::default();
+    let centre = (block.rect[0] + block.rect[2]) / 2.0;
+    let lefts: Vec<_> = block.rows.iter().filter_map(|r| row_rect(r, lines).map(|r| r[0])).collect();
+    let left_span = lefts.iter().copied().fold(f64::NEG_INFINITY, f64::max) - lefts.iter().copied().fold(f64::INFINITY, f64::min);
+    let centered = block.rows.len() > 1
+        && left_span > first.size * 0.5
+        && block.rows.iter().all(|row| row_rect(row, lines).is_some_and(|r| ((r[0] + r[2]) / 2.0 - centre).abs() < first.size));
+    // A centred row can use space on both sides. Retain the source
+    // centre while possible, then clamp the row inside the column.
+    // A row composed of separately anchored runs may have a fixed
+    // marker. Its body must not expand backwards over that marker.
+    // A significant asymmetric indent can also indicate a separate
+    // ornament not present in the text layer. Keep its original gutter.
+    let flexible_center = centered
+        && block
+            .rows
+            .iter()
+            .all(|row| row.len() == 1 && row_rect(row, lines).is_some_and(|r| ((r[0] + r[2]) / 2.0 - centre).abs() <= first.size * 0.25));
+    let room_for = |left: f64| block.rect[2] - if flexible_center { block.rect[0] } else { left };
     // A small insertion can otherwise push the final word onto a new line,
     // moving every following baseline. Fit only the affected explicit row.
-    // Preserve font size, and never condense by more than eight percent.
+    // Prefer a natural line break to extra compression.
+    let one_word = inserted_word(&block.editor_text, draft).is_some();
     let mut fits = HashMap::new();
     if plain
         && first.upright()
         && !block.invisible
-        && draft.len() > block.editor_text.len()
+        && draft != block.editor_text
         && !pdfcraft_fonts::source_shaping::required(draft)
         && draft.split('\n').count() == block.rows.len()
     {
@@ -663,33 +814,44 @@ pub(super) fn rewrite_styled_block_extra(
         // Only move an inherited break within a continuous sentence. A new
         // hard return, a heading, or an indented list must stay independent.
         if original.len() == block.rows.len() && breaks.len() == original.len() {
-            for (i, pair) in breaks.windows(2).enumerate() {
-                let upper = &pair[0];
-                let lower = &pair[1];
+            // Stage a chain of soft breaks. If a later row is a heading,
+            // a new paragraph or has no room, roll back the entire chain.
+            let mut pending = Vec::new();
+            for i in 0..breaks.len().saturating_sub(1) {
+                let upper = breaks[i].clone();
+                let lower = breaks[i + 1].clone();
                 let Some(a) = block.rows[i].first().and_then(|j| lines.get(*j)) else { continue };
                 let Some(b) = block.rows[i + 1].first().and_then(|j| lines.get(*j)) else { continue };
+                let continuation = |c: char| c.is_alphabetic() || matches!(c, ',' | ';');
                 if upper.len() <= original[i].chars().count()
                     || upper.len() > 4096
                     || lower.is_empty()
                     || !chars[lower.clone()].iter().map(|t| t.0).eq(original[i + 1].chars())
                     || !chars[lower.start].0.is_lowercase()
-                    || !original[i].ends_with(char::is_alphabetic)
-                    || !chars[upper.end - 1].0.is_alphabetic()
+                    || !original[i].ends_with(continuation)
+                    || !continuation(chars[upper.end - 1].0)
                     || !original[i].chars().rev().take(3).eq(chars[upper.clone()].iter().rev().take(3).map(|v| v.0))
                     || !a.upright()
                     || !b.upright()
                     || a.font != b.font
                     || a.color != b.color
                     || (a.size - b.size).abs() > 0.1
-                    || (a.rect[0] - b.rect[0]).abs() > a.size * 0.5
+                    || (!flexible_center && (a.rect[0] - b.rect[0]).abs() > a.size * 0.5)
                     || !(0.85..=1.6).contains(&((a.origin.baseline - b.origin.baseline) / a.size.max(0.1)))
                     || chars[upper.clone()].iter().any(|v| v.2 != a.font)
                 {
+                    if !pending.is_empty() {
+                        break;
+                    }
                     continue;
                 }
-                let room = block.rect[2] - a.rect[0];
+                let room = room_for(a.rect[0]);
                 let mut top = measure(&chars[upper.clone()])?;
                 if top * 0.92 <= room {
+                    if !pending.is_empty() {
+                        pending.clear();
+                        break;
+                    }
                     continue;
                 }
                 let mut bottom = measure(&chars[lower.clone()])?;
@@ -698,42 +860,77 @@ pub(super) fn rewrite_styled_block_extra(
                     let step = advance(&chars[j]);
                     top -= step;
                     bottom += step;
-                    if bottom * 0.92 > block.rect[2] - b.rect[0] {
-                        break;
-                    }
-                    if chars[j].0 == ' ' && top <= room && chars[j - 1].0.is_alphabetic() && chars.get(j + 1).is_some_and(|v| v.0.is_alphabetic()) {
+                    let minimum = if j - upper.start > original[i].chars().count() { 0.92 } else { 1.0 };
+                    if chars[j].0 == ' '
+                        && top * minimum <= room
+                        && continuation(chars[j - 1].0)
+                        && chars.get(j + 1).is_some_and(|v| v.0.is_alphabetic())
+                    {
                         cut = Some(j);
                         break;
                     }
                 }
-                if let Some(j) = cut {
-                    chars.swap(j, upper.end);
+                let Some(j) = cut else { break };
+                chars.swap(j, upper.end);
+                pending.push((j, upper.end));
+                if bottom * 0.92 <= room_for(b.rect[0]) {
+                    pending.clear();
                     break;
                 }
+                breaks[i + 1].start = j + 1;
+            }
+            for (space, newline) in pending.into_iter().rev() {
+                chars.swap(space, newline);
             }
         }
         let mut start = 0;
         for ((items, old), indices) in chars.split(|v| v.0 == '\n').zip(original).zip(&block.rows) {
-            if items.len() > old.chars().count()
+            if !items.iter().map(|item| item.0).eq(old.chars())
                 && let Some(rect) = row_rect(indices, lines)
             {
-                let room = block.rect[2] - rect[0];
+                let room = room_for(rect[0]);
                 let needed = measure(items)?;
-                if needed > room + 0.5 && room >= needed * 0.92 {
-                    fits.insert(start, (needed, room / needed, 0.0));
-                } else if needed * 0.92 > room
-                    && let Some(item) = items.first()
-                    && items.iter().all(|v| v.1 == item.1 && v.2 == item.2 && (v.0.is_ascii() || v.0.is_alphabetic()))
-                    && let Some(source) = lines.get(item.1)
-                    && source.origin.state.char_spacing >= 0.0
-                    && let Some(m) = metrics.get(&item.2)
-                {
-                    let size = size_of(source, item.1);
-                    let single = items.iter().all(|v| v.0 == ' ' || m.encode(&v.0.to_string()).is_some_and(|b| m.codes(&b).len() == 1));
-                    let unit = items.len() as f64 * source.origin.state.scale * across(source) * calibration.get(&item.1).copied().unwrap_or(1.0);
-                    let reduction = (needed - room / 0.92) / unit;
-                    if single && reduction > 0.0 && reduction <= size * 0.02 {
-                        fits.insert(start, (needed, 0.92, reduction));
+                // Replacing letters may increase width without adding characters.
+                // Keep the original glyph aspect ratio for these corrections.
+
+                let growing = items.len() > old.chars().count();
+                let minimum = if growing { 0.92 } else { 1.0 };
+                if growing && needed > room + 0.5 && room >= needed * minimum {
+                    fits.insert(start, RowFit { measured: needed, scale: room / needed, tracking: 0.0, size_factor: 1.0 });
+                } else if needed * minimum > room && needed > room + 0.5 && items.iter().all(|v| tracking_character(v.0)) {
+                    // Express tracking as a fraction of each run's em. Its
+                    // page advance also depends on the run's horizontal CTM.
+                    let unit = items.iter().try_fold(0.0, |sum, v| {
+                        let source = lines.get(v.1)?;
+                        let m = metrics.get(&v.2)?;
+                        if source.origin.state.char_spacing < -0.005 * size_of(source, v.1)
+                            || source.is_list_marker()
+                            || (!matches!(v.0, ' ' | '\u{a0}') && m.codes(&m.encode(&v.0.to_string())?).len() != 1)
+                        {
+                            return None;
+                        }
+                        Some(sum + size_of(source, v.1) * source.origin.state.scale * across(source) * calibration.get(&v.1).copied().unwrap_or(1.0))
+                    });
+                    if let Some(unit) = unit {
+                        if let Some((scale, tracking)) = fit_tracking(needed, room, minimum, unit, one_word, rect[3] - rect[1]) {
+                            fits.insert(start, RowFit { measured: needed, scale, tracking, size_factor: 1.0 });
+                        } else if one_word
+                            && growing
+                            && *style == BlockStyle::default()
+                            && let Some(item) = items.first()
+                            && let Some(source) = lines.get(item.1)
+                            && items.iter().all(|v| {
+                                let run = &lines[v.1];
+                                run.font == v.2
+                                    && run.origin.state.rise == 0.0
+                                    && run.upright()
+                                    && (run.size - source.size).abs() < 0.1
+                                    && (run.origin.baseline - source.origin.baseline).abs() < 0.1
+                            })
+                            && let Some((scale, tracking, size_factor)) = compact_line(needed, room, unit, items.len(), source.size)
+                        {
+                            fits.insert(start, RowFit { measured: needed, scale, tracking, size_factor });
+                        }
                     }
                 }
             }
@@ -764,7 +961,12 @@ pub(super) fn rewrite_styled_block_extra(
         }
         let word = chars.get(at..end).unwrap_or_default();
         let w = measure(word)?;
-        if !row.is_empty() && !item.0.is_whitespace() && row_width + w > fits.get(&row_start).map_or(width, |fit| fit.0) + 0.5 {
+        // An indent alone is not a row. A long first word may overflow,
+        // but must never shift the paragraph down by a blank line.
+        if !item.0.is_whitespace()
+            && row_width + w > fits.get(&row_start).map_or(width, |fit| fit.measured) + 0.5
+            && row.iter().any(|c: &(char, usize, String)| !c.0.is_whitespace())
+        {
             while row.last().is_some_and(|c: &(char, usize, String)| c.0.is_whitespace()) {
                 row.pop();
             }
@@ -816,6 +1018,8 @@ pub(super) fn rewrite_styled_block_extra(
             (all, last)
         }
     };
+    let substituted =
+        rows.iter().zip(&kept).filter(|(_, keep)| !**keep).flat_map(|(row, _)| row).find_map(|item| substitutions.get(&item.2).cloned());
     let o = &lead.origin;
     for (row, _) in rows.iter().zip(&kept).filter(|(_, k)| !**k) {
         let text: String = row.iter().map(|v| v.0).collect();
@@ -895,12 +1099,6 @@ pub(super) fn rewrite_styled_block_extra(
         .ok_or_else(|| EditError::Invalid("the paragraph is drawn in a space it cannot be edited in".into()))?;
     let (tx, ty) = back.apply(dx, dy);
     block_ops.push(Op::new("cm", vec![n(1.0), n(0.0), n(0.0), n(1.0), n(tx), n(ty)]));
-    let centre = (block.rect[0] + block.rect[2]) / 2.0;
-    let lefts: Vec<_> = block.rows.iter().filter_map(|r| row_rect(r, lines).map(|r| r[0])).collect();
-    let left_span = lefts.iter().copied().fold(f64::NEG_INFINITY, f64::max) - lefts.iter().copied().fold(f64::INFINITY, f64::min);
-    let centered = block.rows.len() > 1
-        && left_span > first.size * 0.5
-        && block.rows.iter().all(|row| row_rect(row, lines).is_some_and(|r| ((r[0] + r[2]) / 2.0 - centre).abs() < first.size));
     // Inline formatting (including a fallback glyph) must not turn every original
     // baseline into fixed 1.5 spacing. Empty rows have no source anchor.
     let preserve_rows = style.line_spacing.is_none()
@@ -939,13 +1137,12 @@ pub(super) fn rewrite_styled_block_extra(
             continue;
         }
         let w = measured.get(row_index).copied().unwrap_or(0.0);
-        let (fit, tighten) = row_ranges
+        let (fit, tighten, size_factor) = row_ranges
             .get(row_index)
             .and_then(|r| fits.get(&r.start))
-            .filter(|(needed, _, _)| (w - needed).abs() < 0.01)
-            .map_or((1.0, 0.0), |fit| (fit.1, fit.2));
-        let w =
-            if tighten > 0.0 { block.rect[2] - block.rows.get(row_index).and_then(|r| row_rect(r, lines)).unwrap_or(block.rect)[0] } else { w * fit };
+            .filter(|fit| (w - fit.measured).abs() < 0.01)
+            .map_or((1.0, 0.0, 1.0), |fit| (fit.scale, fit.tracking, fit.size_factor));
+        let w = if tighten > 0.0 { room_for(block.rows.get(row_index).and_then(|r| row_rect(r, lines)).unwrap_or(block.rect)[0]) } else { w * fit };
         let align = style.align.unwrap_or(if centered { crate::added::Align::Center } else { crate::added::Align::Left });
         let original_rect = block
             .rows
@@ -961,6 +1158,9 @@ pub(super) fn rewrite_styled_block_extra(
                 crate::added::Align::Right => available - w,
                 _ => 0.0,
             };
+        if plain && flexible_center && style.align.is_none() && w <= block.rect[2] - block.rect[0] {
+            x = x.max(block.rect[0]).min(block.rect[2] - w);
+        }
         // A blank line paints no glyph. Keep its count on the following
         // text object without adding invisible characters to extracted text.
         if plain && !row.is_empty() {
@@ -986,7 +1186,8 @@ pub(super) fn rewrite_styled_block_extra(
                 x = x.max(source.rect[0]);
             }
             let mut state = source.origin.state.clone();
-            state.font = Some((item.2.clone(), size_of(source, item.1)));
+            let emitted_size = size_of(source, item.1) * size_factor;
+            state.font = Some((item.2.clone(), emitted_size));
             if let Some(c) = overrides.get(&item.1).and_then(|r| r.char_spacing).or(style.char_spacing) {
                 state.char_spacing = c / source.origin.k.max(1e-6);
             }
@@ -994,7 +1195,8 @@ pub(super) fn rewrite_styled_block_extra(
                 state.scale = (s / 100.0).clamp(0.1, 10.0);
             }
             if !shaped_runs.contains_key(&(row_index, pos)) {
-                state.char_spacing -= tighten;
+                state.char_spacing = state.char_spacing * size_factor - tighten * emitted_size;
+                state.word_spacing *= size_factor;
                 state.scale *= fit * calibration.get(&item.1).copied().unwrap_or(1.0);
             }
             if let Some([r, g, b]) = overrides.get(&item.1).and_then(|r| r.color).or(style.color) {
@@ -1022,7 +1224,8 @@ pub(super) fn rewrite_styled_block_extra(
                     Op::new("Q", vec![]),
                 ]);
             }
-            let mut segment_width = if tighten > 0.0 { w } else { fit * segment_advances.get(&(row_index, pos)).copied().unwrap_or(0.0) };
+            let mut segment_width = size_factor * fit * segment_advances.get(&(row_index, pos)).copied().unwrap_or(0.0)
+                - tighten * segment.len() as f64 * emitted_size * state.scale * across(source);
             if let Some((_, shaped, _)) = shaped_runs.get(&(row_index, pos)) {
                 let resource = glyph_resources.get(&(row_index, pos)).ok_or_else(|| EditError::Invalid("shaped font is missing".into()))?;
                 let mut properties = Dict::new();
@@ -1059,7 +1262,7 @@ pub(super) fn rewrite_styled_block_extra(
                 block_ops.extend(source_show(
                     m,
                     &string,
-                    size_of(source, item.1),
+                    emitted_size,
                     spaces.borrow().get(&item.2).copied().unwrap_or_else(|| source_space(doc, &fonts, m, source)),
                     state.char_spacing,
                     state.word_spacing,

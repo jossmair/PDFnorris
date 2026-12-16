@@ -1,4 +1,11 @@
 use super::*;
+
+pub(super) fn page_texture_scale(requested: f32, longest_side: f32, limit: usize) -> f32 {
+    // Leave one pixel for rounding in the PDF rasterizer.
+    let cap = limit.saturating_sub(1).max(1) as f32 / longest_side.max(1.);
+    requested.clamp(0.25, 4.).min(cap)
+}
+
 impl App {
     pub(super) fn zoom_document(&mut self, zoom: f32) {
         self.scroll_offset = (self.scroll_offset - self.pan_margin).max(Vec2::ZERO);
@@ -352,12 +359,18 @@ impl App {
                     self.deselect();
                 }
             });
-        self.raster.queue(
-            &visible,
-            &self.thumbnail_visible,
-            (self.zoom * ctx.pixels_per_point()).clamp(0.25, 4.),
-            &ctx,
+        let longest_side = visible
+            .iter()
+            .filter_map(|&page| self.editor.as_ref()?.info.pages.get(page))
+            .map(|p| p.width.max(p.height))
+            .fold(0.0, f32::max);
+        let scale = page_texture_scale(
+            self.zoom * ctx.pixels_per_point(),
+            longest_side,
+            ctx.input(|i| i.max_texture_side),
         );
+        self.raster
+            .queue(&visible, &self.thumbnail_visible, scale, &ctx);
     }
     fn inventory(&mut self, page: usize) {
         let Some(e) = &self.editor else { return };
@@ -619,6 +632,17 @@ impl App {
             }
         }
         if self.workspace == Workspace::Edit && self.tool == Tool::Select {
+            // Give a single stroke its endpoint handles, without taking over
+            // shift-click, box selection or an existing mixed group.
+            if (self.marquee.idle() || response.clicked())
+                && (!ui.input(|i| i.modifiers.shift) || self.drawing.drag.is_some())
+                && self.drawing_capture(ui, page, p, rect, &response)
+            {
+                self.marquee.clear();
+                self.drawing.mode = None;
+                self.drawing_canvas(ui, page, p, rect, &response);
+                return true;
+            }
             self.mixed_canvas(ui, page, p, rect, &response);
             return true;
         }
@@ -732,6 +756,34 @@ impl App {
                 if let Some(s) = self.hit(page, p, Pos2::new(q.x, q.y)) {
                     self.selected = Some(s.clone());
                     self.begin_drag(ui.ctx(), s, DragMode::Move, start);
+                }
+            }
+        }
+        if self.workspace == Workspace::Read && self.tool == Tool::Select && response.clicked() {
+            let previous = self.text_selection.take();
+            if let Some(point) = point
+                && let Some(text) = self.text.get(&page)
+                && let Some(index) = text.nearest(point.x, point.y)
+                && glyph_rect(text.glyphs[index].rect)
+                    .expand(1. / self.zoom)
+                    .contains(point)
+            {
+                let range = if ui.input(|i| i.modifiers.shift) {
+                    previous
+                        .filter(|(n, _, _)| *n == page)
+                        .map(|(_, start, _)| (start, index))
+                } else if response.triple_clicked() {
+                    text.line_at(index)
+                } else if response.double_clicked() && !text.glyphs[index].text.trim().is_empty() {
+                    text.word_at(index)
+                } else {
+                    None
+                };
+                if let Some((start, end)) = range {
+                    self.selected = None;
+                    self.text_selection = Some((page, start, end));
+                    ui.ctx().request_repaint();
+                    return true;
                 }
             }
         }

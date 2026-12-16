@@ -1,5 +1,233 @@
 # Validation de PDFnorris
 
+## Espacements natifs et titres · 16 décembre 2026 · développement local
+
+Windows, sondes `bee5aee161bc` puis `82e28b504387`. Même insertion d’un
+mot sur le premier bloc éligible des trois premières pages, mêmes 469
+empreintes, budget de 1 536 Mio et délai de 45 s. Les 89 fichiers sans
+bloc éligible sont exclus des 380 insertions. Les empreintes des originaux
+sont intactes. Les 380 annulations, rétablissements et réouvertures passent.
+
+| Mesure | Avant | Après |
+| --- | ---: | ---: |
+| Refus | 0 | 0 |
+| Nombre de lignes différent parmi les 31 cas suivis | 31 | 24 |
+| Même nombre de lignes sur la page éditée (MuPDF) | 303 | 310 |
+| Écarts de pixels hors zone détectés | 34 | 18 |
+| Écarts de géométrie seuls | 69 | 67 |
+| Contrôle strict réussi en 45 s | 273 | 290 |
+| Mots retrouvés après normalisation des blancs | 378 | 378 |
+
+Les sept gains de lignes conservent les noms de polices et la hauteur
+maximale des fragments à 1 % près. Aucune perte de ligne parmi les 303
+anciens succès. Les 24 cas ciblés restants incluent 10 des 18 écarts de
+pixels. Les 328 pages avec voisins mesurables conservent ces voisins.
+Sur 67 écarts géométriques, 64 concernent uniquement les positions des
+retours CR/LF sur la page éditée. Ils restent comptés.
+
+18 nouveaux succès stricts, aucun nouvel écart de pixels détecté. Un ancien
+succès dépasse deux fois les 45 s de comparaison indépendante. Trois erreurs
+de lecture et un écart de texte subsistent. Le contrôle isolé du fichier lent
+réussit en 53,97 s avec un délai de 120 s, hors score principal. 289 copies passent à la fois
+le contrôle strict et lexical dans le délai. Le résultat ne mesure pas
+l’identité visuelle à l’intérieur de la zone changée.
+
+Après épuisement mémoire en compilation parallèle, les tests en série
+(binaire, text_fragments, selection, drawings, overprinted_text) passent
+tous, soit 222 tests. Formatage conforme.
+
+
+## Lignes isolées et espaces de fin · 16 décembre 2026 · développement local
+
+Sondes Windows `545f9f6d0eae` et `bee5aee161bc`. Scénario d’insertion inchangé,
+mêmes 469 empreintes et mêmes seuils. Les 89 fichiers sans bloc éligible ne
+comptent pas comme des réussites. Les 380 insertions ont été annulées,
+rétablies et rouvertes. Les originaux conservent leurs empreintes.
+
+| Mesure | Avant | Après |
+| --- | ---: | ---: |
+| Refus | 0 | 0 |
+| Nombre de lignes différent parmi les 37 cas ciblés | 37 | 31 |
+| Pages avec même nombre de lignes MuPDF sur 380 | 297 | 303 |
+| Écarts de pixels hors zone | 60 | 34 |
+| Écarts de géométrie seuls | 67 | 69 |
+| Succès stricts | 249 | 273 |
+| Mots retrouvés après normalisation des blancs | 378 | 378 |
+
+Sur les 37 cas ciblés, six retrouvent le nombre de lignes initial et 17
+présentent encore des écarts de pixels. Les deux ensembles de problèmes se
+recoupent. Aucune nouvelle différence de pixels hors zone. Sur les autres
+pages, une ligne supplémentaire apparaît et une autre disparaît dans le
+décompte des écarts. Sur le nouveau cas, PDFium retrouve les deux occurrences
+du mot sur la même ligne avec de l’encre aux deux positions.
+
+25 nouveaux succès stricts et un ancien succès perdu. Ce dernier porte sur
+les positions CR/LF après conservation d’une espace terminale. Le contrôle
+complémentaire attribue 64 des 69 écarts géométriques seuls aux seuls CR/LF.
+Ils restent comptés. Trois erreurs de lecture indépendante et un écart de texte
+persistent. 272 copies passent les contrôles strict et lexical ensemble.
+MuPDF retrouve les voisins des 328 cas comparables, 52 sont sans voisin.
+
+220 tests ciblés réussis après correction du dépassement de texture observé
+au premier passage du test d’aide (157 pour le binaire, 11 dessins, 2
+surimpressions, 13 sélections, 38 fragments). Formatage vérifié. Le rendu
+de l’interface et la typographie à l’intérieur du bloc ne sont pas certifiés
+par le contrôle de pixels hors zone.
+
+## Grands titres · 16 décembre 2026 · troisième passe locale Windows
+
+Sondes `1b3575b6a324` puis `545f9f6d0eae`, mêmes 469 empreintes et mêmes
+seuils. Une insertion par copie éligible. Les 89 fichiers hors scénario
+restent exclus. Les 380 insertions, annulations, rétablissements et
+réouvertures aboutissent. Les originaux conservent leurs empreintes.
+
+| Mesure | Avant | Après |
+| --- | ---: | ---: |
+| Refus | 0 | 0 |
+| Nombre de lignes rétabli parmi les 78 cas ciblés | 0 | 41 |
+| Écarts de pixels hors zone | 106 | 60 |
+| Écarts de géométrie seuls | 32 | 67 |
+| Succès stricts | 238 | 249 |
+| Mots retrouvés après normalisation des blancs | 378 | 378 |
+
+Les 238 succès sont conservés. Parmi les 41 cas rétablis, six passent
+le contrôle strict et 35 conservent un écart géométrique seul. Pour ces
+41 pages, MuPDF retrouve les mêmes noms de polices dans la zone. La hauteur
+maximale des boîtes de texte y diminue de 0 à 17 % (arrondi au point de
+pourcentage), ce qui ne mesure pas directement le corps typographique.
+
+Sur les 127 écarts stricts, 62 concernent uniquement les positions des
+CR/LF extraits sur la page éditée, cinq d’autres différences géométriques
+sans écart de pixels et 60 des pixels hors zone. Trois erreurs de lecture
+indépendante et un écart de texte restent comptés séparément. 248 copies
+passent à la fois le contrôle strict et le contrôle des mots. Six différences
+de voisinage persistent. 216 tests ciblés réussis, dont 35 sur les fragments.
+
+## Recomposition · 16 décembre 2026 · deuxième passe locale Windows
+
+Comparaison de la sonde `b2bf7fc3d26b` à `1b3575b6a324` sur les mêmes
+469 empreintes, dans le même ordre. Même insertion d’un mot court du bloc,
+même masque, même marge de deux points, mêmes seuils PDFium et pypdf.
+Seconde exécution indépendante pour les mesures MuPDF. Les deux passages
+ont conservé les originaux. Les 89 fichiers sans bloc éligible sont exclus
+des réussites. Les résultats portent sur une insertion par copie.
+
+| Mesure | Avant | Après |
+| --- | ---: | ---: |
+| Refus sur les 380 éligibles | 0 | 0 |
+| Annulation et rétablissement exacts, réouverture | 380 | 380 |
+| Mots retrouvés après normalisation des blancs | 378 | 378 |
+| Pages avec le même nombre de lignes selon MuPDF | 224 | 256 |
+| Copies avec pixels modifiés hors zone | 153 | 106 |
+| Copies avec écart géométrique seul | 8 | 32 |
+| Écarts stricts de rendu ou de géométrie | 161 | 138 |
+| Texte différent hors blancs sans écart strict de rendu | 1 | 1 |
+| Erreurs de lecture indépendante | 3 | 3 |
+| Succès stricts | 215 | 238 |
+| Succès stricts avec les mots attendus | 214 | 237 |
+
+Les 215 succès restent acquis. Sur les 110 écarts initiaux avec changement
+du nombre de lignes, 32 retrouvent le nombre d’origine. Parmi ces 32, huit
+passent le contrôle strict et 24 conservent un écart de géométrie sans
+différence de pixels hors zone. Parmi les 78 autres, une copie passe le
+contrôle strict, 72 présentent un écart de pixels et cinq de géométrie seule.
+Aucune page auparavant stable ne change de nombre de lignes.
+
+Une vérification complémentaire de la page éditée des 32 copies avec
+écart géométrique seul attribue 27 écarts aux seuls CR/LF extraits par
+PDFium. Ils restent comptés dans les 138. MuPDF détecte six différences
+de voisinage et ne trouve pas de voisin à comparer dans 52 cas. Les
+contrôles ne garantissent pas la fidélité typographique dans la zone modifiée.
+
+Formatage et 215 tests ciblés réussis (155 pour le binaire, 11 dessins,
+2 surimpressions, 13 sélections, 34 fragments). Un premier essai avait
+déplacé une ligne sur un ornement extérieur au texte. Le calcul du centrage
+plus strict a rétabli les deux lignes du cas concerné avant la passe finale.
+
+## Insertion d’un mot · 16 décembre 2026 · développement local Windows
+
+Base `c720738` avec modifications locales. Sonde optimisée `b2bf7fc3d26b`
+(début du SHA-256). Même cohorte ordonnée et mêmes seuils que le 14 décembre.
+`scripts/p0_corpus.py --phase insert` répète un mot court déjà présent dans
+le bloc après la première espace. Un bloc au plus parmi les trois premières
+pages. Cette mesure ne couvre ni une saisie arbitraire ni tout le document.
+
+| Mesure | 14 décembre | 16 décembre |
+| --- | ---: | ---: |
+| PDF sans bloc éligible sur 469 | 89 | 89 |
+| Refus sur 380 éligibles | 69 | 0 |
+| Copies rouvertes | 311 | 380 |
+| Mots retrouvés après normalisation des blancs | 309 | 378 |
+| Contrôle différentiel strict réussi | 150 | 215 |
+| Écart hors zone ou de structure | 158 | 161 |
+| Texte différent hors blancs, sans écart hors zone | 1 | 1 |
+| Lecture indépendante impossible (PdfReadError) | 2 | 3 |
+
+Les 150 succès restent acquis. Sur les 158 anciens écarts, 10 sont corrigés
+et 148 persistent. Les 69 anciens refus donnent 55 succès, 13 écarts et
+une erreur de lecture indépendante. Aucun échec de lecture ne compte comme succès.
+Les 380 annulations et rétablissements ont restauré les octets attendus.
+Les 469 empreintes d’origine sont inchangées.
+
+PDFium relève 151 écarts de pixels et de géométrie des glyphes, 8 écarts
+de géométrie seuls et 2 de pixels seuls. MuPDF détecte un changement du
+nombre de lignes dans 110 des 161 cas. Sur les 380 copies, il retrouve les
+voisins dans 322 cas, relève 6 différences et ne trouve aucun voisin à comparer
+dans 52 cas. Le contrôle strict ignore les blancs dans la comparaison de texte.
+Un de ses 215 succès échoue au contrôle des mots. Les deux critères réunis
+laissent donc 214 copies sur 380, sans garantir la typographie dans la zone.
+
+Formatage vérifié. Tests ciblés réussis sous Windows avec `cargo test --locked`
+pour le binaire (155), drawings (11), overprinted_text (2), selection (13)
+et text_fragments (31 après ajout du cas de symbole privé). Un premier passage
+avait échoué sur un delta de texture non consommé dans le test de trait oblique.
+Le test décharge désormais ce delta après la simulation de Maj+clic.
+
+## Édition et sélection · 14 décembre 2026 · développement local
+
+Base `c720738` avec les correctifs locaux déjà présents au début de la séance.
+Les deux mesures ont été refaites sous Windows sur les mêmes 469 empreintes.
+Sondes optimisées `4fd7c3bbbe7e` puis `6e299e1e7d6c` (préfixes SHA-256).
+Chaque scénario cherche un seul bloc éligible sur les trois premières pages.
+Les originaux ont conservé leurs empreintes. Aucun fichier de la cohorte n’est joint.
+
+| Scénario | Avant | Après |
+| --- | ---: | ---: |
+| Correction d’une lettre, copies rouvertes sur 383 éligibles | 379 | 379 |
+| Correction, mots retrouvés après normalisation des blancs | 378 | 378 |
+| Correction, MuPDF retrouve une seule substitution | 369 | 369 |
+| Correction, styles identiques parmi les substitutions isolées | 355 | 355 |
+| Insertion d’un mot, copies rouvertes sur 380 éligibles | 310 | 311 |
+| Insertion, mots retrouvés après normalisation des blancs | 308 | 309 |
+| Insertion, contrôle différentiel strict réussi | 149 | 150 |
+| Insertion, différences hors zone ou de structure | 158 | 158 |
+| Insertion, texte différent hors blancs | 1 | 1 |
+| Insertion, erreur de lecture indépendante | 2 | 2 |
+
+Les 149 succès initiaux restent acquis. Un refus lié à une police passe le contrôle.
+Il reste 66 refus de police et trois autres refus. Les 69 refus conservent les octets
+d’origine. Les 89 fichiers sans insertion possible et les 86 sans correction possible
+sont hors scénario. La sonde exerce le moteur natif sans le remplacement de polices
+Windows de l’interface. Les annulations et rétablissements sont vérifiés sur les copies.
+
+Le banc `scripts/p0_corpus.py --phase insert` utilise PDFium et pypdf, une limite de
+45 secondes par opération et 1 536 Mio par processus. La marge de comparaison
+reste de deux points. La mesure stricte exige un changement visible dans la zone,
+le texte attendu hors blancs et la stabilité des contrôles extérieurs. Elle ne
+certifie pas la typographie à l’intérieur. Deux erreurs PdfReadError restent ouvertes.
+Le contrôle MuPDF de `scripts/check_text_layout.py` a été effectué sur des copies
+temporaires régénérées avec la même sonde. Pour les insertions, 262 pages ont
+des caractères voisins vérifiables, tous retrouvés, et 49 n’en ont pas.
+181 pages sur 311 gardent le même nombre de lignes. Pour les corrections,
+20 pages changent de nombre d’espaces et quatre de nombre de lignes.
+Un premier essai abaissait de 355 à 351 le nombre de styles identiques.
+Le réglage final récupère ces quatre cas sans gain net sur ce critère.
+
+207 tests ciblés réussis avec `cargo test --locked --bin pdfnorris --test text_fragments --test selection --test drawings --test overprinted_text`.
+Formatage vérifié. Les tests egui couvrent le double et triple clic en lecture,
+Maj+clic, les extrémités proches et la sélection successive du fond et du trait.
+Aucun comparatif Acrobat exécuté.
+
 ## Recomposition et débordements · 13 décembre 2026 · essai local
 
 Sur la même cohorte de 469 fichiers Windows x64, nouvelle exécution du scénario d’insertion uniquement, paramètres et seuils identiques. Les 469 empreintes d’entrée sont inchangées.

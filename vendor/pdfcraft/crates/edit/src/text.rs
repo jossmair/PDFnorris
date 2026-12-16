@@ -20,6 +20,69 @@ use pdfcraft_fonts::{CraftFont, GlyphError, japanese_glyph_from};
 
 use crate::EditError;
 
+// Reduce tracking only for runs with a known one-code-per-character
+// advance. A single added word can use a little more width adjustment
+// when no soft break fits. Never scale down the font height.
+fn fit_tracking(needed: f64, room: f64, minimum: f64, unit: f64, one_word: bool, height: f64) -> Option<(f64, f64)> {
+    if !unit.is_finite() || unit <= 0.0 || room <= 0.0 {
+        return None;
+    }
+    let limit = if minimum < 1.0 { 0.025 } else { 0.02 };
+    let tracking = (needed - room / minimum) / unit;
+    if tracking > 0.0 && tracking <= limit {
+        return Some((minimum, tracking));
+    }
+    if !one_word || minimum >= 1.0 {
+        return None;
+    }
+    let display = height >= 20.0;
+    let tracking = if display { 0.035 } else { 0.03 };
+    let scale = room / (needed - tracking * unit);
+    let floor = if display { 0.86 } else { 0.90 };
+    (floor..=1.0).contains(&scale).then_some((scale, tracking))
+}
+
+// Final fallback for one word on a line that cannot be rebalanced.
+// Keep the original resource and never reduce body text below ten points.
+fn compact_line(needed: f64, room: f64, unit: f64, count: usize, points: f64) -> Option<(f64, f64, f64)> {
+    if count < 2 || points < 10.0 || !unit.is_finite() || unit <= 0.0 || room <= 0.0 {
+        return None;
+    }
+    // Allow half a hundredth of a point for rounding in the PDF transform.
+    let display = points >= 18.0 - 0.005;
+    let (scale, tracking, floor) = if display { (0.86, 0.035, 0.8) } else { (0.9, 0.03, 0.92) };
+    // Only the gaps between characters contribute to fitting the ink.
+    let gaps = unit * (count - 1) as f64 / count as f64;
+    let ratio = room / (needed - tracking * gaps);
+    // When the preferred width would make body text too small, trade
+    // horizontal space for height within the existing display limit.
+    let min_size = f64::max(floor, 10.0 / points);
+    let scale = f64::min(scale, ratio / min_size);
+    let factor = (ratio / scale).max(min_size);
+    (scale >= 0.86 && factor < 1.0 && ratio.is_finite()).then_some((scale, tracking, factor))
+}
+
+fn tracking_character(c: char) -> bool {
+    c.is_ascii()
+        || c.is_alphabetic()
+        || matches!(
+            c,
+            '\u{a0}'
+                | '\u{202f}'
+                | '\u{2022}'
+                | '\u{00d7}'
+                | '\u{00b2}'
+                | '\u{2019}'
+                | '\u{2013}'
+                | '\u{2014}'
+                | '\u{00ab}'
+                | '\u{00bb}'
+                | '\u{2026}'
+                | '\u{00b0}'
+                | '\u{20ac}'
+        )
+}
+
 #[path = "text_regions.rs"]
 mod regions;
 use regions::{group_blocks, rewrite_styled_block};
@@ -2374,13 +2437,19 @@ fn wrap(text: &str, width: f64, advance: impl Fn(&str) -> f64) -> Vec<String> {
     for row in text.split('\n') {
         let mut line = String::new();
         let start = out.len();
-        for word in row.split(paragraph_separator).filter(|word| !word.is_empty()) {
-            for (i, piece) in crate::linebreak::pieces(word).into_iter().enumerate() {
-                let candidate = match (line.is_empty(), i) {
-                    (true, _) => piece.to_string(),
-                    (false, 0) => format!("{line} {piece}"),
-                    (false, _) => format!("{line}{piece}"),
-                };
+        // Preserve indentation and repeated advances. Consume the separator
+        // only at a soft break, never between two words on the same row.
+        let mut pending = 0;
+        for word in row.split(paragraph_separator) {
+            if word.is_empty() {
+                pending += 1;
+                continue;
+            }
+            for piece in crate::linebreak::pieces(word) {
+                let mut candidate = line.clone();
+                candidate.extend(std::iter::repeat_n(' ', pending));
+                pending = 0;
+                candidate.push_str(piece);
                 if !line.is_empty() && advance(&candidate) > width {
                     out.push(std::mem::take(&mut line));
                     line = piece.to_string();
@@ -2388,7 +2457,13 @@ fn wrap(text: &str, width: f64, advance: impl Fn(&str) -> f64) -> Vec<String> {
                     line = candidate;
                 }
             }
+            pending = 1;
         }
+        // A terminal space may separate this text object from another
+        // independently positioned run on the same baseline. No following
+        // word consumes it, so restore it only on the last visual line.
+        let tail = row.len() - row.trim_end_matches(' ').len();
+        line.extend(std::iter::repeat_n(' ', tail));
         if !line.is_empty() || out.len() == start {
             out.push(line);
         }
@@ -2806,7 +2881,7 @@ fn correct_native_run(
                 let right = line.rect[0] + width * x_scale;
                 // Multi-line edits must stay within the paragraph; otherwise let
                 // the normal layout engine wrap the new text.
-                let can_fit = (block.rect[2] - line.rect[0]) >= width * x_scale * 0.92 && draft.len() > original.len();
+                let can_fit = (block.rect[2] - line.rect[0]) >= width * x_scale * 0.92 && draft != original;
                 if ((block.rows.len() > 1 || can_fit) && right > block.rect[2] + 0.5)
                     || x_scale <= 0.
                     || !right.is_finite()
@@ -2896,6 +2971,40 @@ fn rewrite_block_from(
         return Err(EditError::Invalid("formatting part of turned text, or choosing a document font for it, isn't supported yet".into()));
     }
     let visual_indic = members.iter().any(|line| line.visual_order);
+    // Compose mixed vertical runs in their reading frame. Applying the same
+    // basis to every CTM cancels in source_ctm * inverse(lead_ctm), so the
+    // emitted operators still use the original PDF coordinate system.
+    let (ux, uy) = first.direction();
+    if ux.abs() < 1e-6
+        && !hebrew
+        && !visual_indic
+        && !b.invisible
+        && *style == BlockStyle::default()
+        && text.is_some()
+        && members.iter().any(|line| line.font != first.font)
+        && members.iter().all(|line| {
+            let (x, y) = line.direction();
+            (x - ux).abs() < 1e-6 && (y - uy).abs() < 1e-6
+        })
+    {
+        let basis = Matrix([ux, -uy, uy, ux, 0.0, 0.0]);
+        let mut local = lines.to_vec();
+        for line in &mut local {
+            let [x0, y0, x1, y1] = line.rect;
+            let (a, b) = to_frame((ux, uy), (x0, y0));
+            let (c, d) = to_frame((ux, uy), (x1, y1));
+            line.rect = [a.min(c), b.min(d), a.max(c), b.max(d)];
+            (line.origin.x, line.origin.baseline) = to_frame((ux, uy), (line.origin.x, line.origin.baseline));
+            line.origin.ctm = Matrix(line.origin.ctm).then(&basis).0;
+        }
+        let mut turned = b.clone();
+        turned.rect = members
+            .iter()
+            .map(|line| line.frame_rect())
+            .reduce(|a, r| [a[0].min(r[0]), a[1].min(r[1]), a[2].max(r[2]), a[3].max(r[3])])
+            .unwrap_or(first.frame_rect());
+        return rewrite_styled_block(doc, page, &turned, &local, text, style);
+    }
     if upright
         && !hebrew
         && !visual_indic
@@ -2917,13 +3026,7 @@ fn rewrite_block_from(
     let streams = content_streams(doc, &p.dict)?;
     let pieces = Pieces::join(&streams.iter().map(|(_, d)| d.as_slice()).collect::<Vec<_>>());
     let ops = pieces.parse().ops;
-    // Explicit line breaks stay (#1443); within a line, runs of white space become one space.
-    let text = text
-        .unwrap_or(&b.text)
-        .split('\n')
-        .map(|row| row.split(paragraph_separator).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = text.unwrap_or(&b.text).replace("\r\n", "\n").replace('\r', "\n");
     // The characters to show, for choosing fonts: the breaks are moves, not glyphs.
     let flat = text.replace('\n', " ");
     let o = &first.origin;
@@ -3027,32 +3130,48 @@ fn rewrite_block_from(
     // A turned single line grows to fit, up to where its baseline reaches the page's margin.
     // Match the styled paragraph path for a simple, single source line.
     let mut tighten = 0.0;
+    let mut size_factor = 1.0;
     let fit = if reuse
         && upright
         && !rtl
         && !b.invisible
         && members.len() == 1
         && *style == BlockStyle::default()
-        && text.chars().count() > b.editor_text.chars().count()
+        && text != b.editor_text
         && !text.contains('\n')
     {
         let needed = advance(&text);
         let room = b.rect[2] - b.rect[0];
-        if needed > room + 0.5 && room >= needed * 0.92 {
+        let growing = text.chars().count() > b.editor_text.chars().count();
+        let minimum = if growing { 0.92 } else { 1.0 };
+        if growing && needed > room + 0.5 && room >= needed * minimum {
             room / needed
-        } else if needed * 0.92 > room
-            && o_state.char_spacing >= 0.0
-            && text.chars().all(|c| c.is_ascii() || c.is_alphabetic())
+        } else if needed * minimum > room
+            && needed > room + 0.5
+            && o_state.char_spacing >= -0.005 * size
+            && text.chars().all(tracking_character)
             && let Some(m) = metrics.as_ref()
         {
             // Recover a small amount of tracking before forcing another
             // line. Measure actual encoded glyphs, including positioned spaces.
             let step = |tc| source_width(m, &text, size, space, tc, o_state.word_spacing) * o_state.scale * k;
             let unit = needed - step(o_state.char_spacing - 1.0);
-            let reduction = (needed - room / 0.92) / unit;
-            if reduction > 0.0 && reduction <= size * 0.02 {
-                tighten = reduction;
-                0.92
+            let one_word = regions::inserted_word(&b.editor_text, &text).is_some();
+
+            if let Some((scale, tracking)) = fit_tracking(needed, room, minimum, unit * size, one_word, first.size) {
+                tighten = tracking * size;
+                scale
+            } else if growing
+                && one_word
+                && o_state.rise == 0.0
+                && o_state.word_spacing.abs() <= 0.02 * size
+                && !first.is_list_marker()
+                && !visual_indic
+                && let Some((scale, tracking, factor)) = compact_line(needed, room, unit * size, text.chars().count(), first.size)
+            {
+                tighten = tracking * size;
+                size_factor = factor;
+                scale
             } else {
                 1.0
             }
@@ -3066,7 +3185,7 @@ fn rewrite_block_from(
         if tighten > 0.0
             && let Some(m) = metrics.as_ref()
         {
-            source_width(m, s, size, space, o_state.char_spacing - tighten, o_state.word_spacing) * o_state.scale * k * fit
+            source_width(m, s, size, space, o_state.char_spacing - tighten, o_state.word_spacing) * o_state.scale * k * fit * size_factor
         } else {
             advance(s) * fit
         }
@@ -3117,9 +3236,12 @@ fn rewrite_block_from(
         f.set(b"Subtype".to_vec(), Object::name("Type1"));
         f.set(b"BaseFont".to_vec(), Object::name(base));
         f.set(b"Encoding".to_vec(), Object::name("WinAnsiEncoding"));
-        let name = if style.family.is_none() { String::from_utf8_lossy(SUBSTITUTE).into_owned() } else { format!("PCEd{}", base.replace('-', "")) };
+        // A requested weight variant of the same standard face is intentional.
+        // Never allow an implicit replacement of a custom or subset font.
+        let explicit = style.family.is_some() || (style.bold.is_some() && family.base_font(b.bold, b.italic) == b.base_font);
+        let name = if explicit { format!("PCEd{}", base.replace('-', "")) } else { String::from_utf8_lossy(SUBSTITUTE).into_owned() };
         fonts_res.set(name.clone().into_bytes(), Object::Dict(f));
-        if style.family.is_none() {
+        if !explicit {
             substituted = Some(base.to_string());
         }
         let shown = name.clone();
@@ -3152,11 +3274,12 @@ fn rewrite_block_from(
     block_ops.push(Op::new("BT", vec![]));
     let mut state = o_state.clone();
     state.scale *= fit;
-    state.char_spacing -= tighten;
-    state.word_spacing = 0.0;
+    state.char_spacing = (state.char_spacing - tighten) * size_factor;
+    let native_tw = if size_factor < 1.0 { o_state.word_spacing * size_factor } else { 0.0 };
+    state.word_spacing = native_tw;
     // The font the next run is shown in: the one the BT sets, until a run of another fallback subset.
     let mut shown_font = show_font.clone();
-    state.font = Some((show_font, size));
+    state.font = Some((show_font, size * size_factor));
     if let Some([r, g, bl]) = style.color {
         state.fill = vec![Op::new("rg", vec![n(r), n(g), n(bl)])];
     }
@@ -3185,7 +3308,7 @@ fn rewrite_block_from(
         None => type3.is_none(),
     };
     let mut x = 0.0;
-    let mut tw_set = 0.0;
+    let mut tw_set = native_tw;
     let mut underlines: Vec<(f64, f64, f64)> = Vec::new(); // (x0, x1, y) in text space
     for (i, line) in wrapped.iter().enumerate() {
         let spaces = line.matches(' ').count();
@@ -3198,7 +3321,7 @@ fn rewrite_block_from(
         }
         x = dx;
         let stretch = if word_spacing_reaches_spaces { 0.0 } else { tw };
-        let tw = tw - stretch;
+        let tw = tw - stretch + native_tw;
         if tw != tw_set {
             block_ops.push(Op::new("Tw", vec![n(tw)]));
             tw_set = tw;
@@ -3210,7 +3333,7 @@ fn rewrite_block_from(
         for piece in pieces {
             if let Some(metrics) = metrics.as_ref().filter(|_| reuse) {
                 let indic_piece = if metrics.visual_order { crate::indic::to_visual(piece) } else { piece.to_owned() };
-                block_ops.extend(source_show(metrics, &indic_piece, size, space, state.char_spacing, tw)?);
+                block_ops.extend(source_show(metrics, &indic_piece, size * size_factor, space, state.char_spacing, tw)?);
             } else {
                 for (font, bytes) in encode(piece).ok_or_else(|| EditError::Invalid(format!("\"{line}\" can't be shown")))? {
                     if font != shown_font {
@@ -3225,7 +3348,7 @@ fn rewrite_block_from(
             }
         }
         let tw = tw + stretch;
-        let w = (advance(line) + tw * spaces as f64 * o_state.scale * k) / k;
+        let w = (advance(line) + (tw - native_tw) * spaces as f64 * o_state.scale * k) / k;
         underlines.push((dx, dx + w, -(i as f64) * lead - size * 0.12));
     }
     block_ops.push(Op::new("ET", vec![]));
@@ -3630,7 +3753,8 @@ mod tests {
         assert_eq!(wrap("A　　B C", 4.0, width), ["A　　B", "C"]);
         assert_eq!(wrap("A\u{a0}B C", 3.0, width), ["A B", "C"]);
         assert_eq!(wrap("A\u{2028}B C", 3.0, width), ["A B", "C"]);
-        assert_eq!(wrap(" \tA  B\r\nC ", 3.0, width), ["A B", "C"]);
+        assert_eq!(wrap("  A  B\nC ", 6.0, width), ["  A  B", "C"]);
+        assert_eq!(wrap("  A  B", 3.0, width), ["  A", "B"]);
     }
 
     #[test]

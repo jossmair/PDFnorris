@@ -738,6 +738,73 @@ fn clicking_the_start_of_source_text_places_the_caret_there_before_typing() {
     );
 }
 #[test]
+fn reading_double_click_selects_word_triple_click_selects_line_and_blank_clears() {
+    let (ctx, mut app) = setup();
+    app.set_workspace(&ctx, Workspace::Read);
+    app.set_tool(&ctx, Tool::Select);
+    input_frame(&ctx, &mut app, vec![]);
+    let text = app.editor.as_ref().unwrap().text(0).unwrap();
+    let glyph = &text.glyphs[1];
+    let pos = sheet_origin(&app)
+        + Vec2::new(
+            (glyph.rect[0] + glyph.rect[2]) * 0.5,
+            (glyph.rect[1] + glyph.rect[3]) * 0.5,
+        ) * app.zoom;
+    let click = |app: &mut App, pos| {
+        input_frame(
+            &ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                pointer_button(pos, egui::PointerButton::Primary, true),
+            ],
+        );
+        input_frame(
+            &ctx,
+            app,
+            vec![pointer_button(pos, egui::PointerButton::Primary, false)],
+        );
+    };
+    click(&mut app, pos);
+    click(&mut app, pos);
+    let (_, a, b) = app.text_selection.unwrap();
+    assert_eq!(text.text_of(a..b + 1), "Texte");
+    click(&mut app, pos);
+    let (_, a, b) = app.text_selection.unwrap();
+    assert_eq!(text.text_of(a..b + 1), "Texte original à corriger.");
+    let end = text.find("original")[0].end - 1;
+    let [x0, y0, x1, y1] = text.glyphs[end].rect;
+    let until = sheet_origin(&app) + Vec2::new(x0 + x1, y0 + y1) * (app.zoom * 0.5);
+    for pressed in [true, false] {
+        input_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::ModifiersChanged(Modifiers::SHIFT),
+                egui::Event::PointerMoved(until),
+                egui::Event::PointerButton {
+                    pos: until,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::SHIFT,
+                },
+            ],
+        );
+    }
+    input_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::ModifiersChanged(Modifiers::NONE)],
+    );
+    let (_, a, b) = app.text_selection.unwrap();
+    assert_eq!(text.text_of(a..b + 1), "Texte original");
+    let blank = sheet_origin(&app) + Vec2::new(15., 200.) * app.zoom;
+    click(&mut app, blank);
+    assert!(app.text_selection.is_none());
+    assert!(!app.editor.as_ref().unwrap().can_undo());
+}
+
+#[test]
 fn reading_cursor_is_an_ibeam_over_text_and_an_arrow_over_blank_page_and_margin() {
     let (ctx, mut app) = setup();
     app.set_workspace(&ctx, Workspace::Read);
@@ -807,7 +874,7 @@ fn selected_objects_use_a_move_cross_before_and_during_drag() {
 #[test]
 fn diagonal_polygon_is_selected_as_a_line_then_dragged_resized_and_restyled() {
     use pdfnorris::drawing::{Kind, StrokeStyle};
-    for tool in [Tool::Edit, Tool::Move, Tool::Draw] {
+    for tool in [Tool::Select, Tool::Edit, Tool::Move, Tool::Draw] {
         let (ctx, mut app) = setup();
         ctx.enable_accesskit();
         let e = if let Some(path) = std::env::var_os("PDFINATOR_OBLIQUE_PDF") {
@@ -866,6 +933,37 @@ fn diagonal_polygon_is_selected_as_a_line_then_dragged_resized_and_restyled() {
         }
         let p = app.editor.as_ref().unwrap().info.pages[0].clone();
         let points = line.drawing.view_points(&p);
+        if tool == Tool::Select && std::env::var_os("PDFINATOR_OBLIQUE_PDF").is_none() {
+            // Inside the bounding box but far away from the segment.
+            let blank = sheet_origin(&app) + Vec2::new(points[0][0] + 5., points[1][1]) * app.zoom;
+            input_frame(
+                &ctx,
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(blank),
+                    pointer_button(blank, egui::PointerButton::Primary, true),
+                ],
+            );
+            input_frame(
+                &ctx,
+                &mut app,
+                vec![pointer_button(blank, egui::PointerButton::Primary, false)],
+            );
+            assert!(app.drawing.selected.is_empty());
+            if let pdfnorris::drawing::Target::Path(id, _) = line.target {
+                assert!(
+                    !app.marquee
+                        .selected
+                        .iter()
+                        .any(|i| i.target == pdfnorris::selection::Target::Paint(id))
+                );
+            }
+            // Allow the properties panel to open and the page to recenter
+            // before computing the next pointer position. Keep the selection.
+            for _ in 0..3 {
+                input_frame(&ctx, &mut app, vec![]);
+            }
+        }
         let mid = (Pos2::new(points[0][0], points[0][1])
             + Pos2::new(points[1][0], points[1][1]).to_vec2())
             * 0.5;
@@ -892,6 +990,46 @@ fn diagonal_polygon_is_selected_as_a_line_then_dragged_resized_and_restyled() {
             Kind::Line,
             "The oblique line must win over its white background"
         );
+        if tool == Tool::Select && std::env::var_os("PDFINATOR_OBLIQUE_PDF").is_none() {
+            for add in [true, false] {
+                let pos =
+                    sheet_origin(&app) + Vec2::new(points[0][0] + 5., points[1][1]) * app.zoom;
+                for pressed in [true, false] {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            events: vec![
+                                egui::Event::ModifiersChanged(Modifiers::SHIFT),
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: Modifiers::SHIFT,
+                                },
+                            ],
+                            ..Default::default()
+                        },
+                        |ui| app.frame_ui(ui),
+                    );
+                    output.textures_delta.clear();
+                }
+                input_frame(
+                    &ctx,
+                    &mut app,
+                    vec![egui::Event::ModifiersChanged(Modifiers::NONE)],
+                );
+                for _ in 0..3 {
+                    input_frame(&ctx, &mut app, vec![]);
+                }
+                if add {
+                    assert_eq!(app.marquee.selected.len(), 2);
+                } else {
+                    assert!(app.marquee.selected.is_empty());
+                    assert_eq!(app.drawing.selected[0].target, line.target);
+                }
+            }
+            assert_eq!(app.editor.as_ref().unwrap().bytes, before);
+        }
         let pos = sheet_origin(&app) + mid.to_vec2() * app.zoom;
         input_frame(
             &ctx,
@@ -6800,6 +6938,15 @@ fn dismissing_document_resume_keeps_the_checkpoint_and_current_pdf() {
     assert_eq!(app.work.journal.entries.len(), 1);
     assert!(app.work.opening.is_none());
     assert_eq!(app.editor.as_ref().unwrap().bytes, original);
+}
+
+#[test]
+fn page_resolution_respects_the_graphics_limit_at_high_zoom() {
+    let zoom = 1680.0 / 595.0;
+    let scale = super::canvas::page_texture_scale(zoom, 842.0, 2048);
+    assert!((842.0 * scale).ceil() <= 2048.0);
+    assert_eq!(super::canvas::page_texture_scale(zoom, 842.0, 4096), zoom);
+    assert!((14400.0 * super::canvas::page_texture_scale(4.0, 14400.0, 2048)).ceil() <= 2048.0);
 }
 
 #[test]

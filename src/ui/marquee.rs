@@ -606,6 +606,9 @@ impl State {
             .as_ref()
             .is_some_and(|p| p.background.is_some() && p.layer.is_some())
     }
+    pub(super) fn idle(&self) -> bool {
+        self.selected.is_empty() && self.gesture.is_none()
+    }
     pub fn clear(&mut self) {
         self.selected.clear();
         self.gesture = None;
@@ -760,6 +763,33 @@ impl App {
             ctx.request_repaint();
         });
     }
+    // A box selection or Shift-click may leave one individual line.
+    // A compound PDF paint must remain a group, even if its first path is a line.
+    fn finish_mixed_selection(&mut self, ctx: &egui::Context, page: usize) {
+        use pdfnorris::drawing::{Kind, Target as Stroke};
+        self.sync_image_selection(page);
+        if self.tool == Tool::Select
+            && let [item] = self.marquee.selected.as_slice()
+            && let MixedTarget::Paint(id) = item.target
+            && let Ok(items) = self.drawing_items(page)
+        {
+            let mut paths = items
+                .into_iter()
+                .filter(|i| matches!(i.target, Stroke::Path(n, _) if n == id));
+            if let Some(line) = paths.next()
+                && line.drawing.kind == Kind::Line
+                && paths.next().is_none()
+            {
+                self.marquee.clear();
+                self.drawing.page = page;
+                self.drawing.mode = None;
+                self.drawing.selected = vec![line];
+                return;
+            }
+        }
+        self.mixed_preview(ctx);
+    }
+
     fn sync_image_selection(&mut self, page: usize) {
         self.selected = self
             .marquee
@@ -1364,8 +1394,7 @@ impl App {
                                 self.marquee.selected.push(item.clone());
                             }
                         }
-                        self.sync_image_selection(page);
-                        self.mixed_preview(ui.ctx());
+                        self.finish_mixed_selection(ui.ctx(), page);
                     }
                     Gesture::Resize { current, .. } => {
                         if !self.mixed_resize(p, group, current) {
@@ -1387,8 +1416,43 @@ impl App {
         {
             let point = local(pos);
             let all = inventory.get_or_insert_with(|| self.mixed_inventory(page));
+            // The empty triangles beside a diagonal are not ink. A paint
+            // operation may contain several segments, so check all of them.
+            use pdfnorris::drawing::{Kind, Target as Stroke};
+            let mut misses = std::collections::HashSet::new();
+            if let Ok(items) = self.drawing_items(page) {
+                let mut hits = std::collections::HashSet::new();
+                for item in &items {
+                    if let Stroke::Path(id, _) = item.target {
+                        if item.drawing.kind != Kind::Line
+                            || drawing::hit(item, p, point, 6. / zoom)
+                        {
+                            hits.insert(id);
+                        } else {
+                            misses.insert(id);
+                        }
+                    }
+                }
+                misses.retain(|id| !hits.contains(id));
+            }
+            if ui.input(|i| i.modifiers.shift) && self.drawing.page == page {
+                for stroke in &self.drawing.selected {
+                    if let Stroke::Path(id, _) = stroke.target
+                        && let Some(item) = all.iter().find(|i| i.target == MixedTarget::Paint(id))
+                        && !self
+                            .marquee
+                            .selected
+                            .iter()
+                            .any(|i| i.target == item.target)
+                    {
+                        self.marquee.selected.push(item.clone());
+                    }
+                }
+            }
+            self.drawing.selected.clear();
             let hit = all
                 .iter()
+                .filter(|i| !matches!(i.target, MixedTarget::Paint(id) if misses.contains(&id)))
                 .filter(|i| bounds(i, p).expand(3. / zoom).contains(point))
                 .min_by(|a, b| {
                     let priority = |i: &Item| {
@@ -1425,9 +1489,8 @@ impl App {
                     self.marquee.selected.push(item);
                 }
             }
-            self.sync_image_selection(page);
             self.text_selection = None;
-            self.mixed_preview(ui.ctx());
+            self.finish_mixed_selection(ui.ctx(), page);
         }
     }
 }
