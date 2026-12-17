@@ -113,3 +113,15 @@ Les conteneurs de certificats et de clés du jeu de tests amont (`.p12`, etc.)
 ne sont pas distribués dans ce dépôt. Ils ne sont pas nécessaires pour compiler
 PDFnorris ni pour exécuter sa suite de tests ; certains tests de signature du
 projet fournisseur, exécutés séparément, demanderaient leurs propres fixtures.
+
+### Miniatures PDF dans Windows
+
+L’installateur EXE active automatiquement les miniatures pour l’utilisateur
+courant sur Windows x64. Le Bureau et l’Explorateur peuvent alors afficher la
+première page, selon leurs options d’affichage. Le lecteur PDF par défaut
+est conservé. Windows peut afficher l’icône habituelle pour les PDF protégés,
+illisibles ou de plus de 32 Mio.
+
+La compilation de l’installateur requiert MSVC x64 et un SDK Windows avec
+les en-têtes C++/WinRT. Le MSIX déclare le fournisseur COM dans son manifeste et le rattache à
+l’association PDF de PDFnorris. Le ZIP portable ne déploie pas cette extension.

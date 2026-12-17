@@ -18,7 +18,9 @@ if ((Get-Item -LiteralPath $pdfExe).VersionInfo.ProductVersion -ne $pdfVersion) 
 }
 & python (Join-Path $PSScriptRoot 'generate_licenses.py') --check
 if ($LASTEXITCODE) { throw 'Les mentions légales ne correspondent pas à cette version.' }
-& $Compiler '/Qp' "/DAppVersion=$pdfVersion" "/DAppExecutable=$pdfExe" (Join-Path $PSScriptRoot 'pdfnorris.iss')
+$pdfThumbnail = Join-Path $pdfRoot 'target/shell/PDFnorrisThumbnail.dll'
+& (Join-Path $PSScriptRoot 'build-thumbnail.ps1') -Output $pdfThumbnail
+& $Compiler "/DThumbnailDll=$pdfThumbnail" '/Qp' "/DAppVersion=$pdfVersion" "/DAppExecutable=$pdfExe" (Join-Path $PSScriptRoot 'pdfnorris.iss')
 if ($LASTEXITCODE) { throw 'La compilation du setup a échoué.' }
 $pdfSetup = Join-Path $pdfRoot "dist/PDFnorris-$pdfVersion-Setup.exe"
 Get-Item -LiteralPath $pdfSetup | Select-Object FullName,Length
