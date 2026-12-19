@@ -258,3 +258,7 @@ Après V1.19, le moteur local distingue une puce isolée suivie d’un retrait e
 ## V1.20 · text.rs et text_regions.rs
 
 Les marqueurs PNMove isolent les groupes déplacés. Les traits horizontaux simples m/l/S compatibles en couleur, épaisseur et position sont translatés dans leur repère natif. Les formes remplies et les tracés complexes sont exclus.
+
+## V1.23 — Retours à la ligne de l’éditeur
+
+Correctif local PDFnorris dans pdfcraft-edit, text.rs et text_regions.rs. BlockStyle.fixed_rows (false par défaut) demande de respecter les lignes fournies, y compris pour les plages de style. Ce champ public doit être renseigné pour toute construction exhaustive de BlockStyle. Une coupure remplace uniquement une espace ASCII, de même longueur en UTF-8, pour conserver les indices des plages. Les appels sans disposition capturée conservent le calcul du moteur.

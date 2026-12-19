@@ -823,7 +823,12 @@ impl App {
         });
         changed
     }
+    #[cfg(test)]
     pub(super) fn commit_text_selection(&mut self, s: &Selection) -> Result<Target> {
+        self.commit_text_layout(s, false)
+    }
+
+    pub(super) fn commit_text_layout(&mut self, s: &Selection, fixed_rows: bool) -> Result<Target> {
         let locale = self.locale;
         let p = self
             .editor
@@ -861,7 +866,7 @@ impl App {
         let mut target = s.target;
         let apply =
             |e: &mut Editor, data: pdfnorris::rich::TextData, fonts: &[(String, Vec<u8>)]| {
-                e.format_text(
+                e.format_text_layout(
                     s.page,
                     if let Target::Block(i) = s.target {
                         Some(i)
@@ -875,6 +880,7 @@ impl App {
                     },
                     data,
                     fonts,
+                    fixed_rows,
                 )
                 .map(Target::Block)
             };
@@ -900,7 +906,15 @@ impl App {
                     .update_added(s.page, i, Content::Text(text))
                     .map(|_| target),
                 Target::Block(i) => e
-                    .rewrite(s.page, i, Some(&s.draft), &s.style())
+                    .rewrite(
+                        s.page,
+                        i,
+                        Some(&s.draft),
+                        &pdfcraft_edit::BlockStyle {
+                            fixed_rows,
+                            ..s.style()
+                        },
+                    )
                     .map(|_| target),
                 _ => Ok(target),
             }

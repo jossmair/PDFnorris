@@ -249,7 +249,7 @@ pub fn text_edit_layout(doc: &Document, page: usize, block: usize, text: &str, s
     let lines = text_lines(doc, page)?;
     let original = group_blocks(doc, &lines);
     let source = original.get(block).ok_or(EditError::Invalid("text block does not exist".into()))?;
-    if text == source.editor_text && *style == BlockStyle::default() {
+    if text == source.editor_text && style.is_unformatted() {
         return Ok(TextEditLayout { source_rect: source.rect, draft_rect: Some(source.rect), overflow: false });
     }
     // Subtract the untouched runs by value, rather than by operator offsets: a rewrite may
@@ -2481,6 +2481,8 @@ pub fn replace_block(doc: &mut Document, page: usize, block: usize, text: &str) 
 /// Formatting for a rewritten paragraph (`None` keeps the paragraph's own).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockStyle {
+    /// The caller has already laid out the visible rows.
+    pub fixed_rows: bool,
     /// Disjoint UTF-8 ranges in the replacement, each preserving unspecified source style.
     pub ranges: Vec<RangeStyle>,
     /// Explicit page font resource (from register_text_font or the page font inventory).
@@ -2508,6 +2510,12 @@ pub struct BlockStyle {
     /// For an invisible paragraph ([`TextBlock::invisible`]): fill its old area with this colour
     /// (RGB 0–1) before the new text, hiding the scanned word beneath it.
     pub cover: Option<[f64; 3]>,
+}
+
+impl BlockStyle {
+    fn is_unformatted(&self) -> bool {
+        *self == Self { fixed_rows: self.fixed_rows, ..Self::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2949,7 +2957,7 @@ fn rewrite_block_from(
     let p = page_dict(doc, page)?;
     let mut res = p.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     let mut fonts_res = res.get(b"Font").map(|f| doc.resolve(f)).and_then(|f| f.as_dict().cloned()).unwrap_or_default();
-    if *style == BlockStyle::default()
+    if style.is_unformatted()
         && let Some(draft) = text
         && correct_native_run(doc, &p, &fonts_res, &b, &lines, draft)?
     {
@@ -2979,7 +2987,7 @@ fn rewrite_block_from(
         && !hebrew
         && !visual_indic
         && !b.invisible
-        && *style == BlockStyle::default()
+        && style.is_unformatted()
         && text.is_some()
         && members.iter().any(|line| line.font != first.font)
         && members.iter().all(|line| {
@@ -3136,7 +3144,8 @@ fn rewrite_block_from(
         && !rtl
         && !b.invisible
         && members.len() == 1
-        && *style == BlockStyle::default()
+        && !style.fixed_rows
+        && style.is_unformatted()
         && text != b.editor_text
         && !text.contains('\n')
     {
@@ -3214,7 +3223,7 @@ fn rewrite_block_from(
         width
     };
     let right_edge = if anchored_right { right_edge } else { width };
-    let wrapped = wrap(&text, width + 0.5, advance);
+    let wrapped = if style.fixed_rows { text.split('\n').map(str::to_owned).collect() } else { wrap(&text, width + 0.5, advance) };
     let mut substituted = None;
     let new_font = !reuse;
     let (show_font, encode): (String, Encoder) = if let Some(m) = metrics.clone().filter(|_| reuse) {

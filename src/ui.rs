@@ -713,7 +713,12 @@ impl App {
                 return false;
             }
         }
-        let (target, result) = match self.commit_text_selection(&s) {
+        let displayed = inline.displayed_lines(&s.draft);
+        let fixed_rows = displayed.is_some();
+        if let Some(lines) = displayed {
+            s.draft = lines;
+        }
+        let (target, result) = match self.commit_text_layout(&s, fixed_rows) {
             Ok(target) => (target, Ok(())),
             Err(error) => (s.target, Err(error)),
         };

@@ -454,8 +454,19 @@ impl Editor {
         page: usize,
         block: Option<usize>,
         added: Option<usize>,
+        data: crate::rich::TextData,
+        fonts: &[(String, Vec<u8>)],
+    ) -> Result<usize> {
+        self.format_text_layout(page, block, added, data, fonts, false)
+    }
+    pub fn format_text_layout(
+        &mut self,
+        page: usize,
+        block: Option<usize>,
+        added: Option<usize>,
         mut data: crate::rich::TextData,
         fonts: &[(String, Vec<u8>)],
+        fixed_rows: bool,
     ) -> Result<usize> {
         if !data.valid() {
             return Err(
@@ -464,7 +475,8 @@ impl Editor {
         }
         let mut selected = block.unwrap_or(0);
         self.change(false, |doc| {
-            selected = Self::write_formatted_text(doc, page, block, added, &mut data, fonts)?;
+            selected =
+                Self::write_formatted_text(doc, page, block, added, &mut data, fonts, fixed_rows)?;
             Ok(())
         })?;
         Ok(selected)
@@ -476,6 +488,7 @@ impl Editor {
         added: Option<usize>,
         data: &mut crate::rich::TextData,
         fonts: &[(String, Vec<u8>)],
+        fixed_rows: bool,
     ) -> Result<usize> {
         let mut selected = block.unwrap_or(0);
         if block.is_none() {
@@ -571,6 +584,7 @@ impl Editor {
             }
         };
         let mut style = BlockStyle {
+            fixed_rows,
             width: Some((data.rect[2] - data.rect[0]).max(4.)),
             offset: Some([
                 data.rect[0] - anchor[0],

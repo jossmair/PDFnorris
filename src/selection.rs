@@ -655,7 +655,7 @@ fn change(
                 data.rect[2] + delta[0],
                 data.rect[3] + delta[1],
             ];
-            Editor::write_formatted_text(doc, page, Some(index), None, &mut data, &[])?;
+            Editor::write_formatted_text(doc, page, Some(index), None, &mut data, &[], false)?;
         }
     } else {
         delete_objects(doc, page, &objects)?;

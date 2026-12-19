@@ -423,3 +423,16 @@ python scripts/benchmark_open.py --probe test-output/post-v113/probe-v113.exe --
 ## V1.20 · 13 décembre 2026 · Windows x64
 
 349 tests réussis, un ignoré. Formatage et Clippy réussis, RustSec sans vulnérabilité signalée. Sur une copie locale après deux déplacements, MuPDF retrouve le titre et son soulignement décalés de 23 points vers la droite et 134 vers le bas. Trois traits homologues restent en place. Tests synthétiques dans text_fragments. Les mesures antérieures sur 469 documents ne constituent pas une validation de cette version.
+
+## 19 décembre 2026 — V1.23, Windows x64, édition de paragraphes
+
+Le corpus privé reprend les 469 empreintes de la campagne précédente. Les originaux ont conservé leurs empreintes. Aucun fichier privé ni détail nominatif dans ce rapport.
+
+| Scénario | Résultat et limites |
+|---|---|
+| Tests de l’application et text_fragments | 158 + 40 réussis. Les deux tests de désélection comparent les lignes après réouverture, dont un paragraphe mêlant gras à 16 pt, couleur et texte courant. |
+| Éditeur egui sans écran, zoom 100 % | 380 insertions, annulations, rétablissements et réouvertures en mémoire. Sur ces 380, 332 correspondances de lignes, 43 non confirmées, 5 retours au calcul habituel. 89 autres PDF sans bloc candidat. |
+| Insertion directe dans le moteur, sans disposition egui | 380 réussites techniques, 89 sans candidat. Comparaison stricte sur copies avec délai de 120 s et limite de 1 536 Mio. 291 conformes, 18 différences de pixels hors masque, 67 différences géométriques seules, 1 divergence de texte et 3 erreurs du comparateur. |
+| MuPDF avant et après ajout d’un mot | Nombre de lignes inchangé sur 310 des 380 pages. Un ajout peut légitimement créer une ligne. |
+
+Pour reproduire le contrôle de désélection, compiler avec cargo test --locked --bin pdfnorris --no-run puis exécuter python scripts/check_blur.py EXE_TEST DOSSIER_PDF RAPPORT_JSON avec le rapport local de scripts/p0_corpus.py --phase insert. Le test modifie le premier bloc éligible des trois premières pages, utilise un fond factice et appelle finish_text. Il cherche une suite de lignes sur les mêmes lignes de base dans le texte extrait, sans espaces ni lignes vides. Un échec de correspondance peut aussi provenir du regroupement des fragments. Ce contrôle ne garantit ni la position absolue, ni l’identité pixel par pixel, ni la stabilité de tous les blocs du fichier.

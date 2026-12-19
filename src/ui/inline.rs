@@ -16,6 +16,7 @@ pub struct Inline {
     pub focus: bool,
     pub(super) cursor: Option<egui::text::CCursorRange>,
     pub committed: bool,
+    last_layout: Option<Arc<egui::Galley>>,
     pub view: PageInfo,
     pub screen: Rect,
     pub reflow: bool,
@@ -146,6 +147,7 @@ impl Inline {
             focus: true,
             cursor: None,
             committed: false,
+            last_layout: None,
             view: editor
                 .info
                 .pages
@@ -293,6 +295,44 @@ impl Inline {
         }
         result
     }
+    // Keep soft wraps out of the editable buffer and its cursor offsets.
+    // Only freeze the last displayed layout for a matching native draft.
+    pub(super) fn displayed_lines(&self, text: &str) -> Option<String> {
+        let s = &self.selection;
+        let galley = self.last_layout.as_ref()?;
+        if self.source.is_none()
+            || self.reflow
+            || self.turned_angle().is_some()
+            || s.draft == self.original
+            || galley.text() != text
+        {
+            return None;
+        }
+        let mut lines = String::with_capacity(text.len());
+        let mut offset = 0;
+        for row in &galley.rows {
+            let end = offset + row.text().len();
+            let part = text.get(offset..end)?;
+            lines.push_str(part);
+            offset = end;
+            if row.ends_with_newline {
+                if text.as_bytes().get(offset) != Some(&b'\n') {
+                    return None;
+                }
+                lines.push('\n');
+                offset += 1;
+            } else if offset < text.len() {
+                // Never introduce a hard break within a word or a URL.
+                if !part.ends_with(' ') {
+                    return None;
+                }
+                lines.pop();
+                lines.push('\n');
+            }
+        }
+        (offset == text.len()).then_some(lines)
+    }
+
     fn layout_ready(&self, ui: &egui::Ui, text: &str, zoom: f32, width: f32) -> Arc<egui::Galley> {
         let flowing = self.flowing_text(text);
         let text = flowing.as_ref();
@@ -935,6 +975,7 @@ impl Inline {
             .desired_rows(1)
             .layouter(&mut layouter)
             .show(&mut child);
+        self.last_layout = Some(output.galley.clone());
         if self.focus {
             output.response.request_focus();
             if !output.response.changed()

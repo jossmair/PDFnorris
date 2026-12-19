@@ -3058,6 +3058,90 @@ fn select_closes_and_commits_a_comment() {
 }
 
 #[test]
+fn native_text_keeps_visible_breaks_on_blur_and_reopen() {
+    check_visible_lines(false);
+}
+#[test]
+fn mixed_styles_keep_visible_breaks_on_blur_and_reopen() {
+    check_visible_lines(true);
+}
+fn check_visible_lines(mixed: bool) {
+    let (ctx, mut app) = setup();
+    app.install_opened(native_type_fixture(
+        b"BT /F1 14 Tf 72 700 Td (Simple text here) Tj ET",
+    ));
+    app.workspace = Workspace::Edit;
+    app.tool = Tool::Edit;
+    app.fit = Fit::Manual;
+    app.zoom = 1.;
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    app.begin_text(&ctx, s);
+    let draft = "Simple text here with more words\nSecond line";
+    let inline = app.inline.as_mut().unwrap();
+    inline.selection.draft = draft.into();
+    if mixed {
+        inline.selection.rich = vec![
+            pdfnorris::rich::Span {
+                range: 0..6,
+                format: pdfnorris::rich::Format {
+                    bold: Some(true),
+                    size: Some(16.),
+                    ..Default::default()
+                },
+            },
+            pdfnorris::rich::Span {
+                range: 17..32,
+                format: pdfnorris::rich::Format {
+                    color: Some([0., 0., 1.]),
+                    ..Default::default()
+                },
+            },
+        ];
+    }
+    inline.background.texture = Some(ctx.load_texture(
+        "text-layout-test",
+        egui::ColorImage::filled([1, 1], Color32::WHITE),
+        Default::default(),
+    ));
+    for _ in 0..3 {
+        ctx.run_ui(Default::default(), |ui| {
+            inline.draw(
+                ui,
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(612., 792.)),
+                1.,
+            );
+        })
+        .textures_delta
+        .clear();
+    }
+    let visible = app.inline.as_ref().unwrap().displayed_lines(draft).unwrap();
+    assert!(visible.lines().count() > 2);
+    assert_eq!(
+        visible.split_whitespace().collect::<Vec<_>>(),
+        draft.split_whitespace().collect::<Vec<_>>()
+    );
+    assert!(app.finish_text(), "{:?}", app.message);
+    let editor = app.editor.as_mut().unwrap();
+    let reopened = Editor::from_bytes(editor.bytes.as_ref().clone()).unwrap();
+    let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+    if mixed {
+        assert!(lines.iter().any(|r| r.bold && (r.size - 16.).abs() < 0.01));
+        assert!(lines.iter().any(|r| r.color == [0., 0., 1.]));
+    }
+    // A font or colour switch splits the PDF operators on the same baseline.
+    let rows = lines
+        .chunk_by(|a, b| (a.baseline()[1] - b.baseline()[1]).abs() < 0.01)
+        .map(|runs| {
+            runs.iter()
+                .map(|r| r.text.trim())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows, visible.lines().map(str::trim).collect::<Vec<_>>());
+}
+
+#[test]
 fn gray_background_click_commits_and_deselects_in_edit_mode() {
     let (ctx, mut app) = setup();
     app.workspace = Workspace::Edit;
@@ -7211,4 +7295,101 @@ fn selected_diagonal_follows_the_segment_without_a_box() {
     }
     assert!(checked >= 2);
     eprintln!("Verified {checked} diagonal selections");
+}
+#[test]
+#[ignore = "Local PDFNORRIS_BLUR_PDF input; run with --ignored --nocapture"]
+fn corpus_blur_probe() {
+    fn probe() -> Result<&'static str> {
+        let path = std::env::var_os("PDFNORRIS_BLUR_PDF").ok_or("input")?;
+        let editor = Editor::from_bytes(std::fs::read(path).map_err(|_| "read")?)?;
+        let (ctx, mut app) = setup();
+        app.install_opened(editor);
+        app.workspace = Workspace::Edit;
+        app.tool = Tool::Edit;
+        app.fit = Fit::Manual;
+        app.zoom = 1.;
+        let editor = app.editor.as_ref().unwrap();
+        let original = editor.bytes.clone();
+        let mut candidate = None;
+        'pages: for page in 0..editor.info.pages.len().min(3) {
+            for (index, block) in editor.blocks(page)?.iter().enumerate() {
+                let t = &block.editor_text;
+                if block.invisible || t.len() > 2048 || t.split_whitespace().count() < 3 {
+                    continue;
+                }
+                let Some(at) = t.find(' ') else { continue };
+                let Some(word) = t.split_whitespace().find(|w| {
+                    (2..=6).contains(&w.chars().count()) && w.chars().all(char::is_alphabetic)
+                }) else {
+                    continue;
+                };
+                let mut draft = t.clone();
+                draft.insert_str(at + 1, &format!("{word} "));
+                candidate = Some((page, index, draft));
+                break 'pages;
+            }
+        }
+        let Some((page, index, draft)) = candidate else {
+            return Ok("no_candidate");
+        };
+        let s = app
+            .selection_for(page, Target::Block(index))
+            .ok_or("selection")?;
+        app.begin_text(&ctx, s);
+        let Some(inline) = app.inline.as_mut() else {
+            return Ok("unavailable");
+        };
+        inline.selection.draft = draft.clone();
+        inline.background.texture = Some(ctx.load_texture(
+            "page",
+            egui::ColorImage::filled([1, 1], Color32::WHITE),
+            Default::default(),
+        ));
+        let size = Vec2::new(inline.view.width as f32, inline.view.height as f32);
+        for _ in 0..3 {
+            ctx.run_ui(Default::default(), |ui| {
+                inline.draw(ui, Rect::from_min_size(Pos2::ZERO, size), 1.);
+            })
+            .textures_delta
+            .clear();
+        }
+        let flowing = inline.flowing_text(&draft);
+        let displayed = inline.displayed_lines(&flowing);
+        if !app.finish_text() {
+            return Ok("commit_error");
+        }
+        let e = app.editor.as_mut().unwrap();
+        let saved = e.bytes.clone();
+        e.undo()?;
+        if e.bytes != original {
+            return Ok("undo_error");
+        }
+        e.redo()?;
+        if e.bytes != saved {
+            return Ok("redo_error");
+        }
+        let reopened = Editor::from_bytes(saved.as_ref().clone())?;
+        let Some(visible) = displayed else {
+            return Ok("fallback");
+        };
+        let lines = pdfcraft_edit::text_lines(&reopened.doc, page).map_err(|_| "extract")?;
+        let compact = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let rows = lines
+            .chunk_by(|a, b| (a.baseline()[1] - b.baseline()[1]).abs() < 0.1)
+            .map(|runs| runs.iter().map(|r| compact(&r.text)).collect::<String>())
+            .collect::<Vec<_>>();
+        let expected = visible
+            .lines()
+            .map(compact)
+            .filter(|r| !r.is_empty())
+            .collect::<Vec<_>>();
+        Ok(
+            if !expected.is_empty() && rows.windows(expected.len()).any(|w| w == expected) {
+                "rows_match"
+            } else {
+                "rows_unconfirmed"
+            },
+        )
+    }
+    println!("BLUR {}", probe().unwrap_or("error"));
 }

@@ -350,7 +350,7 @@ pub(super) fn rewrite_styled_block_extra(
     if draft.len() > 4_000_000 {
         return Err(EditError::Invalid("the replacement text is too large".into()));
     }
-    if draft == block.editor_text && *style == BlockStyle::default() {
+    if draft == block.editor_text && style.is_unformatted() {
         return Ok(LineEdit { substituted: None });
     }
     let mut ranges: Vec<_> = style.ranges.iter().collect();
@@ -484,7 +484,7 @@ pub(super) fn rewrite_styled_block_extra(
     // containing only the label's glyphs. Choose one native face for the
     // complete new word. Never change the resource for surviving characters.
     if data.is_none()
-        && *style == BlockStyle::default()
+        && style.is_unformatted()
         && let Some(insert) = inserted_word(&block.editor_text, draft)
     {
         let word = &draft[insert.clone()];
@@ -538,7 +538,7 @@ pub(super) fn rewrite_styled_block_extra(
     if block.rows.len() > 1
         && data.is_none()
         && extras.is_empty()
-        && *style == BlockStyle::default()
+        && style.is_unformatted()
         && block.lines.iter().all(|i| lines.get(*i).is_some_and(|l| l.scope.is_none()))
         && block.editor_text.chars().any(private)
     {
@@ -770,7 +770,7 @@ pub(super) fn rewrite_styled_block_extra(
     let mut row_start = 0;
     let mut row = Vec::new();
     let mut row_width = 0.0;
-    let plain = data.is_none() && extras.is_empty() && BlockStyle { ranges: Vec::new(), ..style.clone() } == BlockStyle::default();
+    let plain = data.is_none() && extras.is_empty() && BlockStyle { fixed_rows: false, ranges: Vec::new(), ..style.clone() } == BlockStyle::default();
     let centre = (block.rect[0] + block.rect[2]) / 2.0;
     let lefts: Vec<_> = block.rows.iter().filter_map(|r| row_rect(r, lines).map(|r| r[0])).collect();
     let left_span = lefts.iter().copied().fold(f64::NEG_INFINITY, f64::max) - lefts.iter().copied().fold(f64::INFINITY, f64::min);
@@ -795,6 +795,7 @@ pub(super) fn rewrite_styled_block_extra(
     let one_word = inserted_word(&block.editor_text, draft).is_some();
     let mut fits = HashMap::new();
     if plain
+        && !style.fixed_rows
         && first.upright()
         && !block.invisible
         && draft != block.editor_text
@@ -916,7 +917,7 @@ pub(super) fn rewrite_styled_block_extra(
                             fits.insert(start, RowFit { measured: needed, scale, tracking, size_factor: 1.0 });
                         } else if one_word
                             && growing
-                            && *style == BlockStyle::default()
+                            && style.is_unformatted()
                             && let Some(item) = items.first()
                             && let Some(source) = lines.get(item.1)
                             && items.iter().all(|v| {
@@ -964,6 +965,7 @@ pub(super) fn rewrite_styled_block_extra(
         // An indent alone is not a row. A long first word may overflow,
         // but must never shift the paragraph down by a blank line.
         if !item.0.is_whitespace()
+            && !style.fixed_rows
             && row_width + w > fits.get(&row_start).map_or(width, |fit| fit.measured) + 0.5
             && row.iter().any(|c: &(char, usize, String)| !c.0.is_whitespace())
         {

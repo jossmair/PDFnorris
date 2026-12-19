@@ -509,7 +509,7 @@ impl Editor {
                 "paste-{}",
                 doc.object_numbers().last().copied().unwrap_or(0)
             );
-            selected = Self::write_formatted_text(doc, page, None, None, &mut data, &[])?;
+            selected = Self::write_formatted_text(doc, page, None, None, &mut data, &[], false)?;
             Ok(())
         })?;
         Ok(PastedText::Block(selected))
