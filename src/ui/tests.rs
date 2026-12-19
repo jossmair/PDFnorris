@@ -7345,7 +7345,7 @@ fn corpus_blur_probe() {
             egui::ColorImage::filled([1, 1], Color32::WHITE),
             Default::default(),
         ));
-        let size = Vec2::new(inline.view.width as f32, inline.view.height as f32);
+        let size = Vec2::new(inline.view.width, inline.view.height);
         for _ in 0..3 {
             ctx.run_ui(Default::default(), |ui| {
                 inline.draw(ui, Rect::from_min_size(Pos2::ZERO, size), 1.);
