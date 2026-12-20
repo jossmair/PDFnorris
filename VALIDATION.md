@@ -436,3 +436,30 @@ Le corpus privé reprend les 469 empreintes de la campagne précédente. Les ori
 | MuPDF avant et après ajout d’un mot | Nombre de lignes inchangé sur 310 des 380 pages. Un ajout peut légitimement créer une ligne. |
 
 Pour reproduire le contrôle de désélection, compiler avec cargo test --locked --bin pdfnorris --no-run puis exécuter python scripts/check_blur.py EXE_TEST DOSSIER_PDF RAPPORT_JSON avec le rapport local de scripts/p0_corpus.py --phase insert. Le test modifie le premier bloc éligible des trois premières pages, utilise un fond factice et appelle finish_text. Il cherche une suite de lignes sur les mêmes lignes de base dans le texte extrait, sans espaces ni lignes vides. Un échec de correspondance peut aussi provenir du regroupement des fragments. Ce contrôle ne garantit ni la position absolue, ni l’identité pixel par pixel, ni la stabilité de tous les blocs du fichier.
+
+## 19 décembre 2026 — édition après V1.23, base 687f64d, Windows local
+
+Contrôle hors écran à 100 % avec le même corpus privé. Le test compare les débuts de lignes visibles de l’aperçu egui au PDF rouvert après validation, annulation et rétablissement. On retient la distance maximale par document. Une ligne est identifiée par son contenu sans espaces. Les lignes vides, la forme des lettres et les espacements internes ne sont donc pas certifiés.
+
+| Contrôle | Résultat |
+|---|---|
+| 43 cas non confirmés et 5 recompositions | 48 correspondances de lignes. 20 écarts de position au plus égaux à 0,01 pt et 28 autres au plus égaux à 0,5 pt. |
+| Comparaison PDFium séparée, avant les derniers ajustements de l’aperçu | Original contre copie après insertion, masque initial fixe. 79 contrôles sans écart détecté, 290 différences de pixels hors masque, 8 écarts géométriques seuls et 3 erreurs de comparaison. Un débordement peut franchir le masque. Cette mesure ne compare pas les deux états de sélection. |
+| Tests locaux | 161 tests applicatifs et 41 tests de fragments réussis. Sonde ignorée par défaut exécutée séparément. Formatage et Clippy réussis, avertissements existants de winprint. |
+| Corpus complet, dernière passe | 469 PDF examinés. 380 modifications validées, annulées, rétablies et rouvertes. Les lignes attendues ont été retrouvées dans les 380 copies. 89 PDF sans bloc éligible. |
+| Positions après désélection, dernière passe | 137 PDF à 0,01 pt ou moins, 240 autres à 0,5 pt ou moins et 3 au-delà. Soit 377 sur 380 dans la tolérance retenue. |
+
+## 20 décembre 2026 — validation du correctif V1.24 sous Windows
+
+L’aperçu prend la largeur des espaces dans la source de mise en forme du texte saisi. Le correctif vise notamment le cas où une ligne commence après un retour automatique au sein d’un bloc qui mélange plusieurs tailles de police.
+
+| Contrôle | Résultat |
+|---|---|
+| Trois retraits signalés | Le début de ligne reste à 0,5 pt ou moins dans les trois cas. Les positions individuelles à plus de 0,5 pt passent de 67 à 26 sur ces cas. |
+| Corpus privé complet | 469 PDF examinés. 380 modifications réussies, avec annulation, rétablissement et réouverture. 89 PDF sans bloc éligible. |
+| Débuts de ligne | 139 PDF à 0,01 pt ou moins, 241 autres à 0,5 pt ou moins. Aucun au-delà dans la sonde de position. |
+| Caractères visibles | PDFium a associé 24 580 positions. 595 à 0,01 pt ou moins, 11 673 autres à 0,5 pt ou moins, 12 312 au-delà. 2 948 caractères sans correspondance certifiée sur la ligne complète. |
+
+Reproduction avec la sonde compilée localement et le corpus privé sur une copie de travail. Commande de comparaison des positions **python scripts/check_blur.py EXE_TEST DOSSIER_PDF RAPPORT_JSON ORACLE_DIR characters**. La comparaison couvre les origines des caractères visibles, espaces exclus. Les ligatures, l’ordre d’extraction et les lignes fragmentées peuvent empêcher leur appariement. Les contours des glyphes, la couleur et l’identité pixel par pixel ne sont pas mesurés. Les traces visuelles et copies temporaires restent locales et les originaux sont vérifiés par empreinte.
+
+La suite de la V1.24 sous Windows a exécuté 376 tests avec succès. Deux sondes restent ignorées par défaut, dont la sonde de désélection exécutée séparément sur le corpus avec le même code d’édition avant le changement du numéro de version.

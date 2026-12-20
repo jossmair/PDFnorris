@@ -16,6 +16,11 @@ pub struct Inline {
     pub focus: bool,
     pub(super) cursor: Option<egui::text::CCursorRange>,
     pub committed: bool,
+    #[cfg(test)]
+    pub(super) preview_rows: Vec<Pos2>,
+    #[cfg(test)]
+    pub(super) preview_characters: Vec<Vec<(char, Pos2)>>,
+    leading_spaces: std::collections::HashMap<usize, f64>,
     last_layout: Option<Arc<egui::Galley>>,
     pub view: PageInfo,
     pub screen: Rect,
@@ -87,6 +92,18 @@ impl Inline {
             _ => None,
         };
         let lines = pdfcraft_edit::text_lines(&editor.doc, page).map_err(|e| e.to_string())?;
+        // Cache PDF metrics outside the per-keystroke layout path.
+        let leading_spaces = source
+            .iter()
+            .flat_map(|block| block.lines.iter().copied())
+            .take(128)
+            .filter_map(|index| {
+                Some((
+                    index,
+                    lines.get(index)?.edited_space_width(&editor.doc, page)?,
+                ))
+            })
+            .collect();
         let bytes = editor.preview_without(
             page,
             match selection.target {
@@ -147,6 +164,11 @@ impl Inline {
             focus: true,
             cursor: None,
             committed: false,
+            #[cfg(test)]
+            preview_rows: Vec::new(),
+            #[cfg(test)]
+            preview_characters: Vec::new(),
+            leading_spaces,
             last_layout: None,
             view: editor
                 .info
@@ -300,13 +322,21 @@ impl Inline {
     pub(super) fn displayed_lines(&self, text: &str) -> Option<String> {
         let s = &self.selection;
         let galley = self.last_layout.as_ref()?;
-        if self.source.is_none()
-            || self.reflow
-            || self.turned_angle().is_some()
-            || s.draft == self.original
-            || galley.text() != text
+        if self.source.is_none() || self.reflow || s.draft == self.original || galley.text() != text
         {
             return None;
+        }
+        // A turned paragraph already uses its local writing axis in the
+        // galley. No soft breaks means the draft is the exact row plan,
+        // even for shaped glyphs without a 1:1 character mapping.
+        if galley.rows.len() == text.split('\n').count()
+            && galley
+                .rows
+                .iter()
+                .take(galley.rows.len().saturating_sub(1))
+                .all(|r| r.ends_with_newline)
+        {
+            return Some(text.to_owned());
         }
         let mut lines = String::with_capacity(text.len());
         let mut offset = 0;
@@ -338,6 +368,7 @@ impl Inline {
         let text = flowing.as_ref();
         let s = &self.selection;
         if self.turned_angle().is_some()
+            || (self.view.rotation != 0 && self.source.is_some())
             || self.reflow
             || !s.rich.is_empty()
             || s.typing != Default::default()
@@ -377,10 +408,15 @@ impl Inline {
                 });
             FontId::new((size as f32 * zoom).clamp(1.0, 300.0), family)
         };
-        if let Some(block) = &self.source {
+        let spans = self
+            .source
+            .as_ref()
+            .map(|block| block.edited_spans(text))
+            .unwrap_or_default();
+        if self.source.is_some() {
             let mut indent = BulletIndent::default();
-            for (range, index) in block.edited_spans(text) {
-                if let Some(line) = self.lines.get(index) {
+            for (range, index) in &spans {
+                if let Some(line) = self.lines.get(*index) {
                     let size = if s.size != s.original_size {
                         s.size
                     } else {
@@ -406,7 +442,7 @@ impl Inline {
                         } else {
                             0.0
                         };
-                    let part = text.get(range).unwrap_or_default();
+                    let part = text.get(range.clone()).unwrap_or_default();
                     let gap = indent.gap(ui, line, part, &font, zoom, spacing);
                     job.append(
                         part,
@@ -498,6 +534,7 @@ impl Inline {
         let g = Arc::make_mut(&mut galley);
         let mut bounds = Rect::NOTHING;
         let mut meshes = Rect::NOTHING;
+        let mut row_byte = 0;
         for (index, placed) in g.rows.iter_mut().enumerate() {
             let (last_base, last_rect) = sources
                 .last()
@@ -516,9 +553,42 @@ impl Inline {
                 ((r[3] - sources.get(index).map_or(last_base, |s| s.0)) * ratio) as f32 * scale;
             let descent =
                 ((sources.get(index).map_or(last_base, |s| s.0) - r[1]) * ratio) as f32 * scale;
+            let ends_with_newline = placed.ends_with_newline;
             let row = Arc::make_mut(&mut placed.row);
             placed.pos.y = (block.rect[3] - base) as f32 * scale - ascent;
-            placed.pos.x = (r[0] - block.rect[0]) as f32 * scale;
+            // The ink box may protrude to the left of the text origin.
+            let start = block
+                .rows
+                .get(index)
+                .or_else(|| block.rows.last())
+                .and_then(|row| row.first())
+                .and_then(|id| self.lines.get(*id))
+                .map_or(r[0], |line| line.baseline()[0]);
+            placed.pos.x = (start - block.rect[0]) as f32 * scale;
+            if text != self.original
+                && !s.style_changed()
+                && let Some((count, glyph)) = row
+                    .glyphs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, g)| !matches!(g.chr, ' ' | '\u{a0}'))
+                && count > 0
+                && !glyph.chr.is_whitespace()
+            {
+                let span_index = spans.partition_point(|(range, _)| range.end <= row_byte);
+                if let Some(space) = spans
+                    .get(span_index)
+                    .and_then(|(_, run)| self.leading_spaces.get(run))
+                {
+                    placed.pos.x += *space as f32 * scale * count as f32 - glyph.pos.x;
+                }
+            }
+            row_byte += row
+                .glyphs
+                .iter()
+                .map(|glyph| glyph.chr.len_utf8())
+                .sum::<usize>()
+                + usize::from(ends_with_newline);
             for glyph in &mut row.glyphs {
                 let dy = ascent - glyph.pos.y;
                 glyph.pos.y = ascent;
@@ -742,6 +812,24 @@ impl Inline {
                         .iter()
                         .any(|i| self.lines.get(*i).is_some_and(TextLine::is_list_marker))
             });
+            // Work in the same local writing frame for rotated pages and
+            // rotated text. The first baseline is the rotation pivot in draw().
+            let angle = self.turned_angle();
+            let rotated = self.source.as_ref().filter(|b| {
+                (angle.is_some() || self.view.rotation != 0)
+                    && !self.reflow
+                    && s.align.is_none()
+                    && s.line_spacing.is_none()
+                    && s.size == s.original_size
+                    && s.rich.is_empty()
+                    && !text.contains("\n\n")
+                    && b.rows.len() == g.rows.len()
+            });
+            let position = |b: &pdfcraft_edit::TextBlock, i: usize| {
+                let [x, y] = self.lines.get(*b.rows.get(i)?.first()?)?.baseline();
+                let [x, y] = self.view.user_to_view(x as f32, y as f32);
+                Some(Pos2::new(x, y))
+            };
             for (index, row) in g.rows.iter_mut().enumerate() {
                 if !row.row.glyphs.is_empty()
                     && let Some(source) = moved_rows.next()
@@ -772,6 +860,19 @@ impl Inline {
                         })
                         .unwrap_or(0.),
                 };
+                if let Some(b) = rotated
+                    && let Some(p) = position(b, index)
+                    && let Some(pivot) = position(b, 0)
+                {
+                    let offset = if let Some(a) = angle {
+                        egui::emath::Rot2::from_angle(-a) * (p - pivot) * zoom
+                            + Vec2::new(0., first)
+                    } else {
+                        (p - s.view_rect(&self.view).min) * zoom
+                    };
+                    row.pos.x = offset.x;
+                    row.pos.y += offset.y - baseline(row);
+                }
                 bounds = bounds.union(Rect::from_min_size(row.pos, row.row.size));
                 meshes = meshes.union(row.row.visuals.mesh_bounds.translate(row.pos.to_vec2()));
             }
@@ -975,6 +1076,40 @@ impl Inline {
             .desired_rows(1)
             .layouter(&mut layouter)
             .show(&mut child);
+        #[cfg(test)]
+        {
+            let at = if angle.is_some() {
+                origin
+            } else {
+                output.galley_pos
+            };
+            self.preview_characters = output
+                .galley
+                .rows
+                .iter()
+                .map(|row| {
+                    row.glyphs
+                        .iter()
+                        .map(|glyph| {
+                            (
+                                glyph.chr,
+                                at + rotation * (row.pos.to_vec2() + glyph.pos.to_vec2()),
+                            )
+                        })
+                        .collect()
+                })
+                .filter(|row: &Vec<_>| row.iter().any(|(c, _)| !c.is_whitespace()))
+                .collect();
+            self.preview_rows = self
+                .preview_characters
+                .iter()
+                .filter_map(|row| {
+                    row.iter()
+                        .find(|(c, _)| !c.is_whitespace())
+                        .map(|(_, pos)| *pos)
+                })
+                .collect();
+        }
         self.last_layout = Some(output.galley.clone());
         if self.focus {
             output.response.request_focus();

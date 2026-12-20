@@ -752,7 +752,7 @@ impl Editor {
                 crate::rich::apply(&mut data.spans, 0..length, &delta);
             }
             return self
-                .format_text(page, Some(block), None, data, &[])
+                .format_text_layout(page, Some(block), None, data, &[], style.fixed_rows)
                 .map(|_| ());
         }
         let blocks = self.blocks(page)?;

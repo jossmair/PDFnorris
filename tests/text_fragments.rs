@@ -1030,3 +1030,25 @@ fn dashed_or_multisegment_strokes_never_become_underlines() {
             .is_none()
     );
 }
+
+#[test]
+fn fixed_rows_keep_the_preview_origin_even_when_source_looks_centered() {
+    let mut e =
+        source(b"BT /F1 12 Tf 68 500 Td (Mesure de masse) Tj -18 -15 Td (CALCULER LA MASSE) Tj ET");
+    let draft = e.blocks(0).unwrap()[0]
+        .editor_text
+        .replacen("de ", "de solide ", 1);
+    let style = pdfcraft_edit::BlockStyle {
+        fixed_rows: true,
+        ..Default::default()
+    };
+    e.rewrite(0, 0, Some(&draft), &style).unwrap();
+    let reopened = Editor::from_bytes(e.bytes.as_ref().clone()).unwrap();
+    let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+    let first = lines.iter().find(|l| l.text.contains("Mesure")).unwrap();
+    assert!(
+        (first.baseline()[0] - 68.).abs() < 0.01,
+        "{:?}",
+        first.baseline()
+    );
+}

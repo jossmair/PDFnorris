@@ -4545,6 +4545,10 @@ fn turned_text_is_edited_on_its_axis_and_keeps_its_orientation_on_reopen() {
     }
     assert!(inline.screen.height() > inline.screen.width());
     assert_eq!(inline.selection.draft, "Domicile");
+    assert_eq!(
+        inline.displayed_lines("Domicile").as_deref(),
+        Some("Domicile")
+    );
     app.inline = Some(inline);
     assert!(app.finish_text(), "{:?}", app.message);
     let reopened = Editor::from_bytes((*app.editor.as_ref().unwrap().bytes).clone()).unwrap();
@@ -7355,6 +7359,9 @@ fn corpus_blur_probe() {
         }
         let flowing = inline.flowing_text(&draft);
         let displayed = inline.displayed_lines(&flowing);
+        let preview = inline.preview_rows.clone();
+        let preview_characters = inline.preview_characters.clone();
+
         if !app.finish_text() {
             return Ok("commit_error");
         }
@@ -7367,6 +7374,12 @@ fn corpus_blur_probe() {
         e.redo()?;
         if e.bytes != saved {
             return Ok("redo_error");
+        }
+        if let Some(dir) = std::env::var_os("PDFNORRIS_BLUR_OUTPUT") {
+            use std::io::Write;
+            std::fs::File::create_new(std::path::Path::new(&dir).join("result.pdf"))
+                .and_then(|mut file| file.write_all(&saved))
+                .map_err(|_| "copy")?;
         }
         let reopened = Editor::from_bytes(saved.as_ref().clone())?;
         let Some(visible) = displayed else {
@@ -7383,13 +7396,266 @@ fn corpus_blur_probe() {
             .map(compact)
             .filter(|r| !r.is_empty())
             .collect::<Vec<_>>();
-        Ok(
-            if !expected.is_empty() && rows.windows(expected.len()).any(|w| w == expected) {
-                "rows_match"
-            } else {
-                "rows_unconfirmed"
-            },
-        )
+        if expected.is_empty() {
+            return Ok("empty");
+        }
+        // A match of words alone cannot detect an entire row shifting.
+        // Match complete adjacent runs before comparing their first origins.
+        let view = &reopened.info.pages[page];
+        if let Some(dir) = std::env::var_os("PDFNORRIS_BLUR_OUTPUT") {
+            let rows: Vec<Vec<_>> = preview_characters
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|(ch, pos)| (*ch, view.view_to_user(pos.x, pos.y)))
+                        .collect()
+                })
+                .collect();
+            let evidence = serde_json::json!({"page": page, "rows": rows});
+            std::fs::write(
+                std::path::Path::new(&dir).join("glyphs.json"),
+                evidence.to_string(),
+            )
+            .map_err(|_| "glyph evidence")?;
+        }
+        let blocks = reopened.blocks(page)?;
+        let mut worst = 0_f32;
+        let mut matched = 0;
+        let mut anchored_rows = true;
+        let mut used = std::collections::HashSet::new();
+        let physical: Vec<_> = blocks
+            .iter()
+            .flat_map(|b| &b.rows)
+            .filter_map(|row| {
+                let first = *row.first()?;
+                let text = row
+                    .iter()
+                    .map(|&id| compact(&lines[id].text))
+                    .collect::<String>();
+                Some((first, text))
+            })
+            .collect();
+        for (text, point) in expected.iter().zip(&preview) {
+            let at = |i: usize| {
+                let [mut x, y] = lines[i].baseline();
+                // PDF extraction may omit the leading space operator.
+                if lines[i].text.starts_with(char::is_whitespace)
+                    && view.rotation == 0
+                    && let Some(ink) = lines[i].ink.first()
+                {
+                    x = ink[0];
+                }
+                let [x, y] = view.user_to_view(x as f32, y as f32);
+                Pos2::new(x, y)
+            };
+            let mut nearest = f32::INFINITY;
+            if let Some((id, _)) = physical
+                .iter()
+                .filter(|(id, t)| t == text && !used.contains(id))
+                .min_by(|a, b| point.distance(at(a.0)).total_cmp(&point.distance(at(b.0))))
+            {
+                used.insert(*id);
+                nearest = at(*id).distance(*point);
+            }
+            anchored_rows &= nearest <= 0.5;
+            if !nearest.is_finite() {
+                for (i, line) in lines.iter().enumerate() {
+                    let d = point.distance(at(i));
+                    if d >= nearest || line.text.trim().is_empty() {
+                        continue;
+                    }
+                    let mut tail = text.as_str();
+                    for run in &lines[i..] {
+                        let Some(next) = tail.strip_prefix(&compact(&run.text)) else {
+                            break;
+                        };
+                        tail = next;
+                        if tail.is_empty() {
+                            nearest = d;
+                            break;
+                        }
+                    }
+                }
+            }
+            if nearest.is_finite() {
+                matched += 1;
+                worst = worst.max(nearest);
+            }
+        }
+        let status = if matched != expected.len() || preview.len() != expected.len() {
+            "unmatched"
+        } else if worst <= 0.01 {
+            "exact"
+        } else if worst <= 0.5 {
+            "subpixel"
+        } else {
+            "shift"
+        };
+        println!("ORIGIN {status}");
+        if rows.windows(expected.len()).any(|w| w == expected) {
+            return Ok("rows_match");
+        }
+        // A different column can share the same baseline. Only accept
+        // entire consecutive PDF runs, never a substring within a run.
+        let runs: Vec<_> = lines
+            .iter()
+            .map(|l| (l.baseline()[1], compact(&l.text)))
+            .filter(|(_, t)| !t.is_empty())
+            .collect();
+        if runs
+            .iter()
+            .enumerate()
+            .any(|(i, _)| matches_run_rows(&runs[i..], &expected))
+        {
+            return Ok("adjacent_runs");
+        }
+        if blocks.iter().any(|b| {
+            b.rows
+                .iter()
+                .map(|r| {
+                    r.iter()
+                        .map(|&id| compact(&lines[id].text))
+                        .collect::<String>()
+                })
+                .filter(|row| !row.is_empty())
+                .eq(expected.iter().cloned())
+        }) {
+            return Ok("visual_block");
+        }
+        // A preserved native row can precede a rewritten sibling in the
+        // content stream. Check the physical rows by position and report
+        // block fragmentation separately from line content.
+        if anchored_rows && preview.len() == expected.len() {
+            return Ok("separate_blocks");
+        }
+        Ok("rows_unconfirmed")
     }
     println!("BLUR {}", probe().unwrap_or("error"));
+}
+
+fn matches_run_rows(mut runs: &[(f64, String)], expected: &[String]) -> bool {
+    let mut previous: Option<f64> = None;
+    for row in expected {
+        let Some((base, _)) = runs.first() else {
+            return false;
+        };
+        if previous.is_some_and(|y| (y - base).abs() < 0.1) {
+            return false;
+        }
+        previous = Some(*base);
+        let mut remaining = row.as_str();
+        while !remaining.is_empty() {
+            let Some(((y, text), rest)) = runs.split_first() else {
+                return false;
+            };
+            if (y - base).abs() >= 0.1 {
+                return false;
+            }
+            let Some(tail) = remaining.strip_prefix(text) else {
+                return false;
+            };
+            remaining = tail;
+            runs = rest;
+        }
+    }
+    true
+}
+
+#[test]
+fn same_baseline_columns_cannot_hide_a_changed_wrap() {
+    let runs = [
+        (10., "red".into()),
+        (10., "blue".into()),
+        (4., "green".into()),
+        (4., "other".into()),
+    ];
+    assert!(matches_run_rows(&runs, &["redblue".into(), "green".into()]));
+    assert!(!matches_run_rows(
+        &runs,
+        &["red".into(), "bluegreen".into()]
+    ));
+    assert!(!matches_run_rows(&runs, &["redbluegreen".into()]));
+    assert!(!matches_run_rows(&runs, &["redblu".into()]));
+}
+
+#[test]
+fn turned_paragraph_keeps_uneven_spacing_on_blur() {
+    let (ctx, mut app) = setup();
+    app.install_opened(native_type_fixture(
+        b"BT /F1 12 Tf 0 1 -1 0 100 200 Tm (Alpha beta) Tj 0 -18 Td (Delta test) Tj 0 -14 Td (Gamma test) Tj ET"
+    ));
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    assert_eq!(s.draft.lines().count(), 3);
+    app.begin_text(&ctx, s);
+    let inline = app.inline.as_mut().unwrap();
+    inline.selection.draft = inline.selection.draft.replace("Alpha", "Bravo");
+    inline.background.texture = Some(ctx.load_texture(
+        "turned",
+        egui::ColorImage::filled([1, 1], Color32::WHITE),
+        Default::default(),
+    ));
+    for _ in 0..3 {
+        ctx.run_ui(Default::default(), |ui| {
+            inline.draw(
+                ui,
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(595., 842.)),
+                1.,
+            );
+        })
+        .textures_delta
+        .clear();
+    }
+    let starts = inline.preview_rows.clone();
+    assert_eq!(starts.len(), 3);
+    assert!(app.finish_text());
+    let reopened = Editor::from_bytes(app.editor.as_ref().unwrap().bytes.as_ref().clone()).unwrap();
+    let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+    assert_eq!(lines.len(), 3);
+    for ((line, pos), x) in lines.iter().zip(starts).zip([100., 118., 132.]) {
+        assert!((pos.x - x).abs() < 0.1, "preview {pos:?}");
+        assert!(
+            (line.baseline()[0] - x as f64).abs() < 0.1,
+            "pdf {:?}",
+            line.baseline()
+        );
+    }
+}
+
+#[test]
+fn first_word_after_an_indent_starts_at_its_pdf_position() {
+    let (ctx, mut app) = setup();
+    app.install_opened(native_type_fixture(
+        b"BT /F1 14 Tf 50 700 Td ( Simple line with words) Tj 0 -18 Td ( Second line) Tj ET",
+    ));
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    app.begin_text(&ctx, s);
+    let inline = app.inline.as_mut().unwrap();
+    inline.selection.draft = " First line with words\n Second line".into();
+    inline.background.texture = Some(ctx.load_texture(
+        "indent",
+        egui::ColorImage::filled([1, 1], Color32::WHITE),
+        Default::default(),
+    ));
+    for _ in 0..3 {
+        ctx.run_ui(Default::default(), |ui| {
+            inline.draw(
+                ui,
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(595., 842.)),
+                1.,
+            );
+        })
+        .textures_delta
+        .clear();
+    }
+    let starts = inline.preview_rows.clone();
+    assert_eq!(starts.len(), 2);
+    assert!(app.finish_text());
+    let reopened = Editor::from_bytes(app.editor.as_ref().unwrap().bytes.as_ref().clone()).unwrap();
+    let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+    assert_eq!(lines.len(), 2);
+    for (line, pos) in lines.iter().zip(starts) {
+        let start = pos.x;
+        let x = line.ink[0][0];
+        assert!((x - start as f64).abs() < 0.5, "preview={start}, pdf={x}");
+    }
 }

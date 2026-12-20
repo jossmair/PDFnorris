@@ -80,6 +80,26 @@ fn across(line: &TextLine) -> f64 {
     if h.is_finite() && h > 1e-9 { h } else { line.origin.k }
 }
 
+fn run_calibration(line: &TextLine, nominal: f64) -> f64 {
+    if nominal > 0.0 { ((line.rect[2] - line.rect[0]) / nominal).clamp(0.5, 2.0) } else { 1.0 }
+}
+
+impl TextLine {
+    /// Width of one space when rebuilding this run with its native text state.
+    pub fn edited_space_width(&self, doc: &Document, page: usize) -> Option<f64> {
+        let p = page_dict(doc, page).ok()?;
+        let resources = doc.dict(p.dict.get(b"Resources")?)?;
+        let fonts = doc.dict(resources.get(b"Font")?)?;
+        let metrics = Metrics::from_dict(doc, &doc.dict(fonts.get(self.font.as_bytes())?)?);
+        let space = source_space(doc, &fonts, &metrics, self);
+        let state = &self.origin.state;
+        let size = state.font.as_ref()?.1;
+        let width = |s: &str| source_width(&metrics, s, size, space, state.char_spacing, state.word_spacing) * state.scale * across(self);
+        let advance = width(" ") * run_calibration(self, width(&self.text));
+        (advance.is_finite() && advance > 0.0 && advance < self.size * 2.0).then_some(advance)
+    }
+}
+
 /// Invisible text (rendering mode 3), as in an OCR layer over a scanned image.
 fn invisible(line: &TextLine) -> bool {
     line.origin.state.render_mode == 3
@@ -711,7 +731,7 @@ pub(super) fn rewrite_styled_block_extra(
             ) * source.origin.state.scale
                 * across(source);
             let changed_face = style.resource.is_some() || overrides.get(&index).is_some_and(|r| r.family.is_some() || r.resource.is_some());
-            let factor = if nominal > 0.0 && !changed_face { ((source.rect[2] - source.rect[0]) / nominal).clamp(0.5, 2.0) } else { 1.0 };
+            let factor = if changed_face { 1.0 } else { run_calibration(source, nominal) };
             calibration.insert(index, factor);
         }
     }
@@ -774,7 +794,10 @@ pub(super) fn rewrite_styled_block_extra(
     let centre = (block.rect[0] + block.rect[2]) / 2.0;
     let lefts: Vec<_> = block.rows.iter().filter_map(|r| row_rect(r, lines).map(|r| r[0])).collect();
     let left_span = lefts.iter().copied().fold(f64::NEG_INFINITY, f64::max) - lefts.iter().copied().fold(f64::INFINITY, f64::min);
-    let centered = block.rows.len() > 1
+    // Inline layout anchors each unaligned row at its source left edge.
+    // Re-inferring centering after typing would move the row on blur.
+    let centered = !style.fixed_rows
+        && block.rows.len() > 1
         && left_span > first.size * 0.5
         && block.rows.iter().all(|row| row_rect(row, lines).is_some_and(|r| ((r[0] + r[2]) / 2.0 - centre).abs() < first.size));
     // A centred row can use space on both sides. Retain the source
@@ -1152,7 +1175,20 @@ pub(super) fn rewrite_styled_block_extra(
             .and_then(|row| row_rect(row, lines))
             .or_else(|| block.rows.last().and_then(|r| row_rect(r, lines)))
             .unwrap_or(block.rect);
-        let left = if (style.width.is_none() || list) && style.align.is_none() { original_rect[0] } else { block.rect[0] };
+        let original_width = style.width.is_none_or(|w| (w - (block.rect[2] - block.rect[0])).abs() < 0.1);
+        let left = if style.fixed_rows && original_width && style.align.is_none() {
+            block
+                .rows
+                .get(row_index)
+                .or_else(|| block.rows.last())
+                .and_then(|row| row.first())
+                .and_then(|id| lines.get(*id))
+                .map_or(original_rect[0], |line| line.origin.x)
+        } else if (style.width.is_none() || list) && style.align.is_none() {
+            original_rect[0]
+        } else {
+            block.rect[0]
+        };
         let available = if style.width.is_none() && style.align.is_none() { original_rect[2] - original_rect[0] } else { width };
         let mut x = left
             + match align {

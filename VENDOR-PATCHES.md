@@ -262,3 +262,7 @@ Les marqueurs PNMove isolent les groupes déplacés. Les traits horizontaux simp
 ## V1.23 — Retours à la ligne de l’éditeur
 
 Correctif local PDFnorris dans pdfcraft-edit, text.rs et text_regions.rs. BlockStyle.fixed_rows (false par défaut) demande de respecter les lignes fournies, y compris pour les plages de style. Ce champ public doit être renseigné pour toute construction exhaustive de BlockStyle. Une coupure remplace uniquement une espace ASCII, de même longueur en UTF-8, pour conserver les indices des plages. Les appels sans disposition capturée conservent le calcul du moteur.
+
+## Après V1.23 — Position des lignes à la désélection
+
+Correctifs locaux dans pdfcraft-edit, text_regions.rs. Avec fixed_rows, une ligne sans alignement explicite conserve son origine horizontale quand la largeur reste celle du bloc. Le moteur ne déduit plus un centrage après la saisie. Les appels sans fixed_rows gardent le comportement antérieur. La nouvelle méthode TextLine::edited_space_width réutilise la même calibration que la réécriture du paragraphe. Elle permet à l’éditeur de calculer en amont la largeur d’une espace de retrait. Aucun nouveau composant externe.
