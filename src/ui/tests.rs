@@ -7707,11 +7707,12 @@ fn widening_native_text_keeps_headings_and_original_baselines() {
 
 #[test]
 fn narrowed_text_saves_the_preview_breaks() {
-    let (_, mut app) = setup();
+    let (ctx, mut app) = setup();
     app.install_opened(native_type_fixture(
         b"BT /F1 14 Tf 50 700 Td (The first heading) Tj 0 -18 Td (The second paragraph.) Tj ET",
     ));
     let selection = app.selection_for(0, Target::Block(0)).unwrap();
+    let original_rows = selection.draft.clone();
     let editor = app.editor.as_ref().unwrap();
     let mut view = selection.view_rect(&editor.info.pages[0]);
     view.max.x -= 30.;
@@ -7721,6 +7722,7 @@ fn narrowed_text_saves_the_preview_breaks() {
     let reopened = Editor::from_bytes(bytes).unwrap();
     let saved = reopened.text_formatting(0, 0).unwrap();
     assert_eq!(saved.text, rows);
+    assert_eq!(saved.resize_source.as_deref(), Some(original_rows.as_str()));
     let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
     assert_eq!(
         lines
@@ -7729,4 +7731,22 @@ fn narrowed_text_saves_the_preview_breaks() {
             .collect::<Vec<_>>(),
         rows.lines().collect::<Vec<_>>()
     );
+
+    // The automatic wraps must remain reversible after closing and reopening.
+    app.install_opened(reopened);
+    app.set_workspace(&ctx, Workspace::Edit);
+    app.fit = Fit::Manual;
+    app.zoom = 0.6;
+    let selected = app.selection_for(0, Target::Block(0)).unwrap();
+    let frame = selected.view_rect(&app.editor.as_ref().unwrap().info.pages[0]);
+    app.selected = Some(selected);
+    input_frame(&ctx, &mut app, vec![]);
+    let start = sheet_origin(&app) + frame.right_bottom().to_vec2() * app.zoom;
+    let end = start + Vec2::new(120. * app.zoom, 0.);
+    drag_pointer(&ctx, &mut app, start, end);
+    let bytes = app.editor.as_ref().unwrap().bytes.as_ref().clone();
+    let reopened = Editor::from_bytes(bytes).unwrap();
+    let saved = reopened.text_formatting(0, 0).unwrap();
+    assert_eq!(saved.text, original_rows);
+    assert_eq!(saved.resize_source.as_deref(), Some(original_rows.as_str()));
 }

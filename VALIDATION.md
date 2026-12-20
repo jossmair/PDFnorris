@@ -469,3 +469,7 @@ La suite de la V1.24 sous Windows a exécuté 376 tests avec succès. Deux sonde
 Contrôle Windows sur une copie locale de la page illustrée dans le signalement. Agrandissement horizontal de 306,35 à 536,11 pt, avec origine fixe. Comparaison des rendus PDFium à 2× avant redimensionnement et après réouverture de la copie. Le titre intermédiaire, les autres lignes de texte, leurs espacements verticaux et la figure adjacente restent à leur place à l’œil. Les 167 caractères visibles mesurés sont appariés et le plus grand écart de position est de 0,46 pt. Le rendu peut présenter de légères différences entre glyphes. L’empreinte de l’original est restée identique.
 
 Le test de non-régression synthétique manipule le cadre à la souris. Il contrôle sa largeur après relâchement, les lignes de base après réouverture, ainsi que l’annulation. Le scénario de rétrécissement contrôle les sauts de ligne enregistrés.
+
+## 20 décembre 2026 — PDFnorris V1.26, réduction puis agrandissement
+
+Recette Windows sur la copie locale du cours de la vidéo. Le geste par la poignée réduit la largeur du bloc de 306,35 à 106 pt. Le bloc passe de quatre à douze lignes. Après réouverture et agrandissement à 346,35 pt, il retrouve les quatre lignes et le texte exact du bloc source. Les rendus des trois états ont été examinés avec PDFium. Le cadre étroit peut empiéter sur le texte voisin et un filet de soulignement du PDF reste à sa position initiale. Après réagrandissement, l’espacement vertical diffère encore de l’original. Les PDF et les captures de cette recette restent locaux.

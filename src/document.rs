@@ -689,6 +689,27 @@ impl Editor {
         text: Option<&str>,
         style: &BlockStyle,
     ) -> Result<()> {
+        self.rewrite_text(page, block, text, style, false)
+    }
+
+    pub fn resize_text_block(
+        &mut self,
+        page: usize,
+        block: usize,
+        rows: Option<&str>,
+        style: &BlockStyle,
+    ) -> Result<()> {
+        self.rewrite_text(page, block, rows, style, true)
+    }
+
+    fn rewrite_text(
+        &mut self,
+        page: usize,
+        block: usize,
+        text: Option<&str>,
+        style: &BlockStyle,
+        resizing: bool,
+    ) -> Result<()> {
         let metadata = self.text_formatting(page, block).or_else(|| {
             style.width?;
             let b = self.blocks(page).ok()?.get(block)?.clone();
@@ -698,6 +719,7 @@ impl Editor {
             Some(crate::rich::TextData {
                 id: format!("resized-{page}-{block}"),
                 text: b.editor_text,
+                resize_source: None,
                 rect: b.rect,
                 base_size: b.size,
                 base_color: b.color,
@@ -713,9 +735,29 @@ impl Editor {
             if let Some(spacing) = style.line_spacing {
                 data.line_spacing = Some(spacing);
             }
-            if let Some(text) = text {
+            if resizing {
+                let source = data
+                    .resize_source
+                    .take()
+                    .unwrap_or_else(|| data.text.clone());
+                // The preview changes ASCII spaces into row breaks in place. Formatting
+                // byte ranges still point to the same characters.
+                if let Some(rendered) = text.filter(|rendered| {
+                    source.len() == rendered.len()
+                        && source
+                            .bytes()
+                            .zip(rendered.bytes())
+                            .all(|(a, b)| a == b || (a == b' ' && b == b'\n'))
+                }) {
+                    data.text = rendered.to_owned();
+                } else {
+                    data.text = source.clone();
+                }
+                data.resize_source = Some(source);
+            } else if let Some(text) = text {
                 crate::rich::remap(&mut data.spans, &data.text, text);
                 data.text = text.into();
+                data.resize_source = None;
             }
             if let Some([dx, dy]) = style.offset {
                 data.rect = [

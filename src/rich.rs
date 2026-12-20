@@ -37,6 +37,9 @@ pub struct Span {
 pub struct TextData {
     pub id: String,
     pub text: String,
+    /// Text before the latest frame wraps, with explicit line breaks intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resize_source: Option<String>,
     pub rect: [f64; 4],
     pub base_size: f64,
     pub base_color: [f64; 3],
@@ -53,6 +56,16 @@ impl TextData {
     pub fn valid(&self) -> bool {
         let color = |c: [f64; 3]| c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v));
         self.text.len() <= 4_000_000
+            && self.resize_source.as_ref().is_none_or(|source| {
+                source.len() <= 4_000_000
+                    && source.len() == self.text.len()
+                    && source
+                        .bytes()
+                        .zip(self.text.bytes())
+                        .all(|(original, rendered)| {
+                            original == rendered || (original == b' ' && rendered == b'\n')
+                        })
+            })
             && self.spans.len() <= 1024
             && self
                 .rect

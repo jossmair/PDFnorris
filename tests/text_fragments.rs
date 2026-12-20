@@ -191,6 +191,7 @@ fn nearby_owned_frames_and_distant_columns_remain_independently_editable() {
             None,
             pdfnorris::rich::TextData {
                 id: id.into(),
+                resize_source: None,
                 text: text.into(),
                 rect,
                 base_size: 12.,

@@ -150,6 +150,7 @@ fn copied_paragraph_preserves_embedded_font_styles_and_remains_editable() {
     let b = source.blocks(0).unwrap().remove(0);
     let mut data = TextData {
         id: "source".into(),
+        resize_source: None,
         text: b.editor_text.clone(),
         rect: b.rect,
         base_size: 14.,

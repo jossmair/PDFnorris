@@ -540,6 +540,7 @@ fn rich_data(e: &Editor) -> pdfnorris::rich::TextData {
     let b = &e.blocks(0).unwrap()[0];
     pdfnorris::rich::TextData {
         id: "roundtrip".into(),
+        resize_source: None,
         text: b.editor_text.clone(),
         rect: b.rect,
         base_size: b.size,

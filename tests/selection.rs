@@ -289,6 +289,7 @@ fn rich_text_decorations_and_comments_follow_a_mixed_move_and_remain_editable() 
     let b = e.blocks(0).unwrap().remove(0);
     let data = TextData {
         id: "selection-rich".into(),
+        resize_source: None,
         text: b.text.clone(),
         rect: b.rect,
         base_size: 16.,

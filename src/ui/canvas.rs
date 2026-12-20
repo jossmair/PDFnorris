@@ -913,7 +913,7 @@ impl App {
                 );
             } else if let Some(galley) = preview.layout(
                 ui,
-                &d.selection.draft,
+                &preview.selection.draft,
                 self.zoom,
                 d.current.width().max(4.) * self.zoom,
             ) {
@@ -1110,10 +1110,18 @@ impl App {
         // backgrounds. Only the editable glyphs belong to this gesture.
         let text_preview = if matches!(s.target, Target::Block(_) | Target::Added(_)) && !s.is_image
         {
+            let mut input = s.clone();
+            if let (DragMode::Corner(_), Target::Block(index)) = (mode, s.target)
+                && let Some(source) = e
+                    .text_formatting(s.page, index)
+                    .and_then(|data| data.resize_source)
+            {
+                input.draft = source;
+            }
             match inline::Inline::new(
                 ctx,
                 e,
-                s.clone(),
+                input,
                 (self.zoom * ctx.pixels_per_point()).clamp(0.25, 4.),
             ) {
                 Ok(mut preview) => {
@@ -1163,10 +1171,11 @@ impl App {
                 && let Some(preview) = &mut d.text_preview
                 && let Some(galley) = {
                     preview.reflow = !matches!(d.selection.target, Target::Block(_))
+                        || preview.selection.draft != d.selection.draft
                         || d.current.width() + 0.05 < d.source.width();
                     preview.layout(
                         ui,
-                        &d.selection.draft,
+                        &preview.selection.draft,
                         self.zoom,
                         d.current.width().max(4.) * self.zoom,
                     )
@@ -1178,7 +1187,7 @@ impl App {
                     d.current.min.y + d.source.height()
                 };
                 if released && matches!(d.selection.target, Target::Block(_)) {
-                    text_rows = inline::Inline::layout_lines(&galley, &d.selection.draft);
+                    text_rows = inline::Inline::layout_lines(&galley, &preview.selection.draft);
                 }
             }
         }
@@ -1292,6 +1301,10 @@ fn zoom_offset(
 fn keeps_native_text_raster(drag: &Drag, ui: &egui::Ui, zoom: f32) -> bool {
     if !matches!(drag.selection.target, Target::Block(_))
         || !matches!(drag.mode, DragMode::Corner(_))
+        || drag
+            .text_preview
+            .as_ref()
+            .is_some_and(|preview| preview.selection.draft != drag.selection.draft)
     {
         return false;
     }

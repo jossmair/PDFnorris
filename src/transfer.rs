@@ -243,6 +243,7 @@ impl Editor {
                 };
                 let mut data = TextData {
                     id: String::new(),
+                    resize_source: None,
                     text: text.text,
                     rect: text.rect,
                     base_size: text.size,
@@ -297,6 +298,7 @@ impl Editor {
             let formatted = stored.is_some();
             let mut data = stored.unwrap_or_else(|| TextData {
                 id: String::new(),
+                resize_source: None,
                 text: b.editor_text.clone(),
                 rect: b.rect,
                 base_size: b.size,

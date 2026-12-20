@@ -826,7 +826,7 @@ impl App {
                     .to_string();
                 s.italic = b.italic;
                 if let Some(data) = e.text_formatting(page, i) {
-                    if data.id.starts_with("resized-") {
+                    if data.id.starts_with("resized-") || data.resize_source.is_some() {
                         s.rect[2] = s.rect[2].max(data.rect[2]);
                     }
                     s.rich = data.spans;
@@ -1005,10 +1005,16 @@ impl App {
                     let style = BlockStyle {
                         offset: Some([user[0] - s.rect[0], user[3] - s.rect[3]]),
                         width: Some((user[2] - user[0]).max(4.)),
-                        fixed_rows: rows.is_some() || view.width() >= old.width(),
+                        fixed_rows: rows.is_some()
+                            || (view.width() >= old.width()
+                                && e.text_formatting(s.page, i).is_none_or(|data| {
+                                    data.resize_source
+                                        .as_ref()
+                                        .is_none_or(|source| source == &s.draft)
+                                })),
                         ..Default::default()
                     };
-                    e.rewrite(s.page, i, rows, &style)
+                    e.resize_text_block(s.page, i, rows, &style)
                 } else {
                     let a = p.view_to_user(old.left(), old.top());
                     let b = p.view_to_user(view.left(), view.top());

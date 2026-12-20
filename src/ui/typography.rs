@@ -326,6 +326,7 @@ impl Selection {
         };
         pdfnorris::rich::TextData {
             id: format!("pn-{}-{:?}", self.page, self.target),
+            resize_source: None,
             text: self.draft.clone(),
             rect,
             base_size: self.size,
