@@ -1126,9 +1126,16 @@ pub(super) fn rewrite_styled_block_extra(
     block_ops.push(Op::new("cm", vec![n(1.0), n(0.0), n(0.0), n(1.0), n(tx), n(ty)]));
     // Inline formatting (including a fallback glyph) must not turn every original
     // baseline into fixed 1.5 spacing. Empty rows have no source anchor.
+    // Widening a text frame leaves its original rows in place, including the
+    // extra vertical separation used for headings and paragraph breaks.
+    let preserve_frame_rows = style.fixed_rows
+        && draft == block.editor_text
+        && rows.len() == block.rows.len()
+        && style.width.is_some_and(|w| w >= block.rect[2] - block.rect[0] - 0.1);
     let preserve_rows = style.line_spacing.is_none()
         && style.size.is_none()
         && (data.is_none()
+            || preserve_frame_rows
             || (block.rows.len() > 1
                 && rows.iter().all(|row| !row.is_empty())
                 && style.ranges.iter().all(|r| r.size.is_none())
@@ -1176,7 +1183,7 @@ pub(super) fn rewrite_styled_block_extra(
             .or_else(|| block.rows.last().and_then(|r| row_rect(r, lines)))
             .unwrap_or(block.rect);
         let original_width = style.width.is_none_or(|w| (w - (block.rect[2] - block.rect[0])).abs() < 0.1);
-        let left = if style.fixed_rows && original_width && style.align.is_none() {
+        let left = if style.fixed_rows && (original_width || preserve_frame_rows) && style.align.is_none() {
             block
                 .rows
                 .get(row_index)

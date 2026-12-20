@@ -1,7 +1,7 @@
 {
   "target": "x86_64-pc-windows-msvc",
   "executable_sha256": "54297dfba1c64f019aa38cab34b52bcaa5eca8c7d75a0e66b35330ab45b05936",
-  "cargo_lock_sha256": "af8a15dadf42b950d834990686149f2e3bed9e305c9c07c5660a1e32c4b5bc3e",
+  "cargo_lock_sha256": "b4ef7627eeb2f34fce4a4a7462a1462781edc6a56deec84cd6d61b65bb4e8fa2",
   "normal_packages": 261,
   "unique_documents": 154,
   "embedded_fonts": [
@@ -1124,7 +1124,7 @@
     },
     {
       "package": "pdfnorris",
-      "version": "1.0.24",
+      "version": "1.0.25",
       "declared": "MIT OR Apache-2.0",
       "documents": [
         "e83915bdbe28b6db2058201575695d286fb3430966ac8e355b03272894bc07e9"

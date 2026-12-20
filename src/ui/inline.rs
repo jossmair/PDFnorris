@@ -322,8 +322,14 @@ impl Inline {
     pub(super) fn displayed_lines(&self, text: &str) -> Option<String> {
         let s = &self.selection;
         let galley = self.last_layout.as_ref()?;
-        if self.source.is_none() || self.reflow || s.draft == self.original || galley.text() != text
-        {
+        if self.source.is_none() || self.reflow || s.draft == self.original {
+            return None;
+        }
+        Self::layout_lines(galley, text)
+    }
+
+    pub(super) fn layout_lines(galley: &egui::Galley, text: &str) -> Option<String> {
+        if galley.text() != text {
             return None;
         }
         // A turned paragraph already uses its local writing axis in the

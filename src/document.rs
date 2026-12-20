@@ -697,7 +697,7 @@ impl Editor {
             }
             Some(crate::rich::TextData {
                 id: format!("resized-{page}-{block}"),
-                text: b.text,
+                text: b.editor_text,
                 rect: b.rect,
                 base_size: b.size,
                 base_color: b.color,

@@ -463,3 +463,9 @@ L’aperçu prend la largeur des espaces dans la source de mise en forme du text
 Reproduction avec la sonde compilée localement et le corpus privé sur une copie de travail. Commande de comparaison des positions **python scripts/check_blur.py EXE_TEST DOSSIER_PDF RAPPORT_JSON ORACLE_DIR characters**. La comparaison couvre les origines des caractères visibles, espaces exclus. Les ligatures, l’ordre d’extraction et les lignes fragmentées peuvent empêcher leur appariement. Les contours des glyphes, la couleur et l’identité pixel par pixel ne sont pas mesurés. Les traces visuelles et copies temporaires restent locales et les originaux sont vérifiés par empreinte.
 
 La suite de la V1.24 sous Windows a exécuté 376 tests avec succès. Deux sondes restent ignorées par défaut, dont la sonde de désélection exécutée séparément sur le corpus avec le même code d’édition avant le changement du numéro de version.
+
+## 20 décembre 2026 — redimensionnement de texte, V1.25
+
+Contrôle Windows sur une copie locale de la page illustrée dans le signalement. Agrandissement horizontal de 306,35 à 536,11 pt, avec origine fixe. Comparaison des rendus PDFium à 2× avant redimensionnement et après réouverture de la copie. Le titre intermédiaire, les autres lignes de texte, leurs espacements verticaux et la figure adjacente restent à leur place à l’œil. Les 167 caractères visibles mesurés sont appariés et le plus grand écart de position est de 0,46 pt. Le rendu peut présenter de légères différences entre glyphes. L’empreinte de l’original est restée identique.
+
+Le test de non-régression synthétique manipule le cadre à la souris. Il contrôle sa largeur après relâchement, les lignes de base après réouverture, ainsi que l’annulation. Le scénario de rétrécissement contrôle les sauts de ligne enregistrés.

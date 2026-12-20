@@ -826,6 +826,9 @@ impl App {
                     .to_string();
                 s.italic = b.italic;
                 if let Some(data) = e.text_formatting(page, i) {
+                    if data.id.starts_with("resized-") {
+                        s.rect[2] = s.rect[2].max(data.rect[2]);
+                    }
                     s.rich = data.spans;
                     s.original_rich = s.rich.clone();
                     s.font_name = data.font_name;
@@ -969,6 +972,10 @@ impl App {
         self.transform(s, r);
     }
     fn transform(&mut self, s: Selection, view: Rect) {
+        self.transform_with_text_rows(s, view, None);
+    }
+
+    fn transform_with_text_rows(&mut self, s: Selection, view: Rect, rows: Option<&str>) {
         let rotation_targets = s.is_image.then(|| self.object_rotation_targets(Some(&s)));
         let Some(e) = &mut self.editor else { return };
         let before = e.revision();
@@ -998,9 +1005,10 @@ impl App {
                     let style = BlockStyle {
                         offset: Some([user[0] - s.rect[0], user[3] - s.rect[3]]),
                         width: Some((user[2] - user[0]).max(4.)),
+                        fixed_rows: rows.is_some() || view.width() >= old.width(),
                         ..Default::default()
                     };
-                    e.rewrite(s.page, i, None, &style)
+                    e.rewrite(s.page, i, rows, &style)
                 } else {
                     let a = p.view_to_user(old.left(), old.top());
                     let b = p.view_to_user(view.left(), view.top());

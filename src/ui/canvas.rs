@@ -513,7 +513,7 @@ impl App {
             }
         }
         if let Some(d) = &self.drag {
-            if d.selection.page == page {
+            if d.selection.page == page && !keeps_native_text_raster(d, ui, self.zoom) {
                 if let Some(t) = d
                     .text_preview
                     .as_ref()
@@ -901,6 +901,7 @@ impl App {
         self.update_drag(ui, page);
         if let Some(d) = &mut self.drag
             && d.selection.page == page
+            && !keeps_native_text_raster(d, ui, self.zoom)
             && let Some(preview) = &mut d.text_preview
         {
             if matches!(d.mode, DragMode::Move) {
@@ -1146,6 +1147,10 @@ impl App {
         if d.selection.page != page || d.committed {
             return;
         }
+        let released = ui.input(|i| {
+            i.pointer.button_released(egui::PointerButton::Primary) || !i.pointer.primary_down()
+        });
+        let mut text_rows = None;
         if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
             let delta = (pos - d.start) / self.zoom;
             d.current = drag_rect(
@@ -1155,25 +1160,38 @@ impl App {
                 d.selection.is_image && self.lock_aspect,
             );
             if matches!(d.mode, DragMode::Corner(_))
-                && let Some(preview) = &d.text_preview
-                && let Some(galley) = preview.layout(
-                    ui,
-                    &d.selection.draft,
-                    self.zoom,
-                    d.current.width().max(4.) * self.zoom,
-                )
+                && let Some(preview) = &mut d.text_preview
+                && let Some(galley) = {
+                    preview.reflow = !matches!(d.selection.target, Target::Block(_))
+                        || d.current.width() + 0.05 < d.source.width();
+                    preview.layout(
+                        ui,
+                        &d.selection.draft,
+                        self.zoom,
+                        d.current.width().max(4.) * self.zoom,
+                    )
+                }
             {
-                d.current.max.y = d.current.min.y + galley.size().y / self.zoom;
+                d.current.max.y = if preview.reflow {
+                    d.current.min.y + galley.size().y / self.zoom
+                } else {
+                    d.current.min.y + d.source.height()
+                };
+                if released && matches!(d.selection.target, Target::Block(_)) {
+                    text_rows = inline::Inline::layout_lines(&galley, &d.selection.draft);
+                }
             }
         }
-        if ui.input(|i| {
-            i.pointer.button_released(egui::PointerButton::Primary) || !i.pointer.primary_down()
-        }) {
+        if released {
             let Some(mut drag) = self.drag.take() else {
                 return;
             };
             let before = self.editor.as_ref().map(Editor::revision);
-            self.transform(drag.selection.clone(), drag.current);
+            self.transform_with_text_rows(
+                drag.selection.clone(),
+                drag.current,
+                text_rows.as_deref(),
+            );
             if matches!(drag.mode, DragMode::Create) {
                 if let Some(selection) = self.selected.clone() {
                     self.begin_text(ui.ctx(), selection);
@@ -1269,6 +1287,30 @@ fn zoom_offset(
     }
     offset * new / old
 }
+// When only the right edge expands, kerning and decorations should remain
+// the exact PDF raster while the frame follows the pointer.
+fn keeps_native_text_raster(drag: &Drag, ui: &egui::Ui, zoom: f32) -> bool {
+    if !matches!(drag.selection.target, Target::Block(_))
+        || !matches!(drag.mode, DragMode::Corner(_))
+    {
+        return false;
+    }
+    let frame = if drag.committed {
+        drag.current
+    } else {
+        ui.input(|input| input.pointer.interact_pos())
+            .map_or(drag.current, |position| {
+                drag_rect(
+                    drag.source,
+                    drag.mode,
+                    (position - drag.start) / zoom,
+                    false,
+                )
+            })
+    };
+    (frame.min - drag.source.min).length_sq() <= 0.0025 && frame.width() >= drag.source.width()
+}
+
 pub(super) fn drag_rect(source: Rect, mode: DragMode, delta: Vec2, proportional: bool) -> Rect {
     match mode {
         DragMode::Create => {

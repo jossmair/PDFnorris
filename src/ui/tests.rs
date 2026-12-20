@@ -7659,3 +7659,74 @@ fn first_word_after_an_indent_starts_at_its_pdf_position() {
         assert!((x - start as f64).abs() < 0.5, "preview={start}, pdf={x}");
     }
 }
+
+#[test]
+fn widening_native_text_keeps_headings_and_original_baselines() {
+    let (ctx, mut app) = setup();
+    app.install_opened(native_type_fixture(
+        b"BT /F1 14 Tf 50 700 Td (Heading) Tj /F2 14 Tf 0 -21 Td (A paragraph starts here.) Tj 0 -14 Td (And continues here.) Tj ET",
+    ));
+    app.set_workspace(&ctx, Workspace::Edit);
+    app.fit = Fit::Manual;
+    app.zoom = 0.6;
+    let selection = app.selection_for(0, Target::Block(0)).unwrap();
+    let draft = selection.draft.clone();
+    assert_eq!(draft.lines().count(), 3);
+    let editor = app.editor.as_ref().unwrap();
+    let original = editor.bytes.clone();
+    let view = selection.view_rect(&editor.info.pages[0]);
+    let expected_width = view.width() + 120.;
+    let baselines = |editor: &Editor| {
+        pdfcraft_edit::text_lines(&editor.doc, 0)
+            .unwrap()
+            .iter()
+            .map(pdfcraft_edit::TextLine::baseline)
+            .collect::<Vec<_>>()
+    };
+    let before = baselines(editor);
+    app.selected = Some(selection);
+    input_frame(&ctx, &mut app, vec![]);
+    let start = sheet_origin(&app) + view.right_bottom().to_vec2() * app.zoom;
+    let end = start + Vec2::new(120. * app.zoom, 0.);
+    drag_pointer(&ctx, &mut app, start, end);
+    let framed = app.selected.as_ref().unwrap();
+    let actual = framed.view_rect(&app.editor.as_ref().unwrap().info.pages[0]);
+    assert!((actual.width() - expected_width).abs() < 0.1);
+    let editor = app.editor.as_mut().unwrap();
+    assert_ne!(editor.bytes, original);
+    let reopened = Editor::from_bytes(editor.bytes.as_ref().clone()).unwrap();
+    assert_eq!(reopened.text_formatting(0, 0).unwrap().text, draft);
+    let after = baselines(&reopened);
+    assert_eq!(before.len(), after.len());
+    for (a, b) in before.into_iter().zip(after) {
+        assert!((a[0] - b[0]).abs() < 0.1 && (a[1] - b[1]).abs() < 0.1);
+    }
+    editor.undo().unwrap();
+    assert_eq!(editor.bytes, original);
+}
+
+#[test]
+fn narrowed_text_saves_the_preview_breaks() {
+    let (_, mut app) = setup();
+    app.install_opened(native_type_fixture(
+        b"BT /F1 14 Tf 50 700 Td (The first heading) Tj 0 -18 Td (The second paragraph.) Tj ET",
+    ));
+    let selection = app.selection_for(0, Target::Block(0)).unwrap();
+    let editor = app.editor.as_ref().unwrap();
+    let mut view = selection.view_rect(&editor.info.pages[0]);
+    view.max.x -= 30.;
+    let rows = "The first\nheading\nThe second\nparagraph.";
+    app.transform_with_text_rows(selection, view, Some(rows));
+    let bytes = app.editor.as_ref().unwrap().bytes.as_ref().clone();
+    let reopened = Editor::from_bytes(bytes).unwrap();
+    let saved = reopened.text_formatting(0, 0).unwrap();
+    assert_eq!(saved.text, rows);
+    let lines = pdfcraft_edit::text_lines(&reopened.doc, 0).unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        rows.lines().collect::<Vec<_>>()
+    );
+}
