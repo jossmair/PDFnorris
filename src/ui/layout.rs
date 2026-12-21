@@ -1038,7 +1038,7 @@ impl App {
                             ui.set_width(340.);
                             ui.horizontal(|ui| {
                                 ui.strong("PDFnorris");
-                                if icons::small(ui, Icon::Close, "")
+                                if icons::dialog_close(ui)
                                     .on_hover_text(locale.text("Fermer le message"))
                                     .clicked()
                                 {

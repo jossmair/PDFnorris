@@ -7750,3 +7750,51 @@ fn narrowed_text_saves_the_preview_breaks() {
     assert_eq!(saved.text, original_rows);
     assert_eq!(saved.resize_source.as_deref(), Some(original_rows.as_str()));
 }
+
+#[test]
+fn blank_line_keeps_the_edited_frame_when_selected_again() {
+    let (ctx, mut app) = setup();
+    app.install_opened(native_type_fixture(
+        b"BT /F1 24 Tf 60 700 Td (Exercice de geometrie) Tj ET",
+    ));
+    app.set_workspace(&ctx, Workspace::Edit);
+    let s = app.selection_for(0, Target::Block(0)).unwrap();
+    let original = s.view_rect(&app.editor.as_ref().unwrap().info.pages[0]);
+    app.begin_text(&ctx, s);
+    let draft = "Exercice de lalla\n\ngeometrie";
+    app.inline.as_mut().unwrap().selection.draft = draft.into();
+    app.fit = Fit::Manual;
+    app.zoom = 1.;
+    for _ in 0..200 {
+        input_frame(&ctx, &mut app, vec![]);
+        if app.inline.as_ref().unwrap().screen.height() > original.height() * 2. {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let preview = app.inline.as_ref().unwrap().screen.size() / app.zoom;
+    assert!(
+        preview.y > original.height() * 2.,
+        "{preview:?} {original:?}"
+    );
+    assert!(app.finish_text(), "{:?}", app.message);
+    for step in 0..3 {
+        let s = if step == 0 {
+            app.selected.clone().unwrap()
+        } else {
+            app.selection_for(0, Target::Block(0)).unwrap()
+        };
+        let e = app.editor.as_ref().unwrap();
+        let size = s.view_rect(&e.info.pages[0]).size();
+        assert!(
+            (size - preview).length() < 1.,
+            "step {step}: {size:?} expected {preview:?}"
+        );
+        assert_eq!(s.draft, draft);
+        if step == 0 {
+            assert!(app.deselect());
+        } else if step == 1 {
+            app.install_opened(Editor::from_bytes(e.bytes.as_ref().clone()).unwrap());
+        }
+    }
+}

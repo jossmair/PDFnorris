@@ -1022,14 +1022,44 @@ impl Locale {
         }
     }
 
-    fn flag(self) -> egui::ImageSource<'static> {
-        match self {
-            Self::French => egui::include_image!("../../assets/icons/flag-fr.svg"),
-            Self::English => egui::include_image!("../../assets/icons/flag-en.svg"),
-            Self::Spanish => egui::include_image!("../../assets/icons/flag-es.svg"),
-            Self::Italian => egui::include_image!("../../assets/icons/flag-it.svg"),
-            Self::German => egui::include_image!("../../assets/icons/flag-de.svg"),
-        }
+    fn flag(self) -> egui::Image<'static> {
+        // Sample only the fabric inside each 96 px keycap, leaving the
+        // rounded corners transparent over the menu's hover/selection fill.
+        let (source, left, right) = match self {
+            Self::French => (
+                egui::include_image!("../../assets/impact/flag-fr.png"),
+                15.,
+                82.,
+            ),
+            Self::English => (
+                egui::include_image!("../../assets/impact/flag-en.png"),
+                13.,
+                84.,
+            ),
+            Self::Spanish => (
+                egui::include_image!("../../assets/impact/flag-es.png"),
+                13.,
+                84.,
+            ),
+            Self::Italian => (
+                egui::include_image!("../../assets/impact/flag-it.png"),
+                13.,
+                84.,
+            ),
+            Self::German => (
+                egui::include_image!("../../assets/impact/flag-de.png"),
+                13.,
+                83.,
+            ),
+        };
+        egui::Image::new(source)
+            .uv(egui::Rect::from_min_max(
+                egui::pos2(left / 96., 23. / 96.),
+                egui::pos2(right / 96., 75. / 96.),
+            ))
+            .maintain_aspect_ratio(false)
+            .fit_to_exact_size(Vec2::new(24., 16.))
+            .corner_radius(3.)
     }
 
     fn name(self) -> &'static str {
@@ -1065,7 +1095,7 @@ impl App {
         egui::Popup::menu(&response).show(|ui| {
             ui.set_min_width(182.);
             for locale in Locale::ALL {
-                let image = egui::Image::new(locale.flag()).fit_to_exact_size(Vec2::new(24., 16.));
+                let image = locale.flag();
                 if ui
                     .add(
                         egui::Button::image_and_text(image, locale.name())

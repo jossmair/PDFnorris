@@ -1,4 +1,44 @@
 use super::*;
+
+enum TabAction {
+    Open,
+    Close,
+}
+
+fn tab_button(ui: &mut egui::Ui, action: TabAction, label: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    let center = rect.center();
+    let hot = response.hovered() || response.has_focus();
+    let accent = Color32::from_rgb(255, 163, 83);
+    if hot {
+        ui.painter()
+            .circle_filled(center, 11., Color32::from_white_alpha(26));
+    }
+    if response.has_focus() {
+        ui.painter()
+            .circle_stroke(center, 11., Stroke::new(1., accent));
+    }
+    let (axis, color) = match action {
+        TabAction::Open => (Vec2::new(6., 0.), accent),
+        TabAction::Close => (
+            Vec2::splat(4.),
+            if hot {
+                accent
+            } else {
+                Color32::from_rgb(211, 221, 235)
+            },
+        ),
+    };
+    for delta in [axis, Vec2::new(-axis.y, axis.x)] {
+        ui.painter()
+            .line_segment([center - delta, center + delta], Stroke::new(1.55, color));
+    }
+    response
+}
+
 impl App {
     fn title_drag(&self, ctx: &egui::Context, response: egui::Response) {
         if response.double_clicked() {
@@ -142,16 +182,9 @@ impl App {
                                                         Color32::from_rgb(245, 65, 80),
                                                     );
                                                 }
-                                                if icons::button(
-                                                    ui,
-                                                    Icon::Close,
-                                                    &close_label,
-                                                    false,
-                                                    true,
-                                                    30.,
-                                                )
-                                                .on_hover_text(close_label)
-                                                .clicked()
+                                                if tab_button(ui, TabAction::Close, &close_label)
+                                                    .on_hover_text(close_label)
+                                                    .clicked()
                                                 {
                                                     close = Some(index);
                                                 }
@@ -179,14 +212,7 @@ impl App {
                                 }
                             }
                         });
-                    let add = icons::small(ui, Icon::Plus, "");
-                    add.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::WidgetType::Button,
-                            true,
-                            locale.text("Ouvrir un autre PDF"),
-                        )
-                    });
+                    let add = tab_button(ui, TabAction::Open, locale.text("Ouvrir un autre PDF"));
                     if add
                         .on_hover_text(locale.text("Ouvrir un autre PDF · Ctrl+O"))
                         .clicked()
@@ -329,7 +355,7 @@ impl App {
                             (Icon::Maximize, locale.text("Agrandir la fenêtre")),
                             (Icon::Minimize, locale.text("Réduire la fenêtre")),
                         ] {
-                            if icons::small(ui, icon, "").on_hover_text(label).clicked() {
+                            if icons::title_key(ui, icon).on_hover_text(label).clicked() {
                                 ctx.send_viewport_cmd(match icon {
                                     Icon::Close => egui::ViewportCommand::Close,
                                     Icon::Minimize => egui::ViewportCommand::Minimized(true),

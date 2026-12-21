@@ -1,5 +1,11 @@
 # PDFnorris — notes de version
 
+## V1.27 - Nouvel accueil et cadre de texte
+
+- Un nouvel accueil et de nouveaux pictogrammes rendent les commandes de lecture et d’édition plus faciles à repérer.
+- Le cadre d’un bloc de texte édité conserve la géométrie affichée pendant la saisie après validation et nouvelle sélection, y compris si le texte contient une ligne vide.
+- L’installateur Windows x64 et le ZIP portable utilisent le même exécutable. Les empreintes SHA-256 sont jointes.
+
 ## V1.14 — Maintenance des dépendances
 
 - Mise à jour de serde_json vers 1.0.157 et des trois paquets Serde vers 1.0.230.

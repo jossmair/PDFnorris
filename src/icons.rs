@@ -1,4 +1,4 @@
-//! Original PDFnorris duotone SVG pictograms, rendered at the actual display density.
+//! PDFnorris PNG keys and their transparent palette variants.
 use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Vec2};
 #[derive(Clone, Copy, Debug)]
 pub enum Icon {
@@ -7,6 +7,7 @@ pub enum Icon {
     Save,
     Print,
     Select,
+    SelectAll,
     Hand,
     AddPdf,
     BlankPage,
@@ -75,6 +76,7 @@ impl Icon {
             Self::Save => "Enregistrer",
             Self::Print => "Imprimer",
             Self::Select => "Sélectionner",
+            Self::SelectAll => "Tout sélectionner",
             Self::Hand => "Main · déplacer la vue",
             Self::AddPdf => "Ajouter des PDF",
             Self::BlankPage => "Ajouter une page blanche",
@@ -193,66 +195,69 @@ impl Icon {
                     });
                 egui::ImageSource::Texture((&handle).into())
             }
-            Self::Move => egui::include_image!("../assets/icons/move.svg"),
-            Self::Open => egui::include_image!("../assets/icons/open.svg"),
-            Self::Save => egui::include_image!("../assets/icons/save.svg"),
-            Self::Print => egui::include_image!("../assets/icons/print.svg"),
-            Self::Select => egui::include_image!("../assets/icons/select.svg"),
-            Self::Hand => egui::include_image!("../assets/icons/hand.svg"),
-            Self::AddPdf => egui::include_image!("../assets/icons/add-pdf.svg"),
-            Self::BlankPage => egui::include_image!("../assets/icons/blank-page.svg"),
-            Self::Edit => egui::include_image!("../assets/icons/edit.svg"),
-            Self::Text => egui::include_image!("../assets/icons/text.svg"),
-            Self::Image => egui::include_image!("../assets/icons/image.svg"),
-            Self::Drawing => egui::include_image!("../assets/icons/drawing.svg"),
-            Self::Line => egui::include_image!("../assets/icons/line.svg"),
-            Self::Circle => egui::include_image!("../assets/icons/circle.svg"),
-            Self::Square => egui::include_image!("../assets/icons/square.svg"),
-            Self::Rectangle => egui::include_image!("../assets/icons/rectangle.svg"),
-            Self::Table => egui::include_image!("../assets/icons/table.svg"),
-            Self::Up => egui::include_image!("../assets/icons/up.svg"),
-            Self::Down => egui::include_image!("../assets/icons/down.svg"),
+            Self::Move => egui::include_image!("../assets/impact/move.png"),
+            Self::Open => egui::include_image!("../assets/impact/open.png"),
+            Self::Save => egui::include_image!("../assets/impact/save.png"),
+            Self::Print => egui::include_image!("../assets/impact/print.png"),
+            Self::SelectAll => egui::include_image!("../assets/palette/SelectAll.png"),
+            Self::Select => egui::include_image!("../assets/impact/select.png"),
+            Self::Hand => egui::include_image!("../assets/impact/hand.png"),
+            Self::AddPdf => egui::include_image!("../assets/impact/add-pdf.png"),
+            Self::BlankPage => egui::include_image!("../assets/impact/blank-page.png"),
+            Self::Edit => egui::include_image!("../assets/impact/edit.png"),
+            Self::Text => egui::include_image!("../assets/impact/text.png"),
+            Self::Image => egui::include_image!("../assets/impact/image.png"),
+            Self::Drawing => egui::include_image!("../assets/impact/drawing.png"),
+            Self::Line => egui::include_image!("../assets/impact/line.png"),
+            Self::Circle => egui::include_image!("../assets/impact/circle.png"),
+            Self::Square => egui::include_image!("../assets/impact/square.png"),
+            Self::Rectangle => egui::include_image!("../assets/impact/rectangle.png"),
+            Self::Table => egui::include_image!("../assets/impact/table.png"),
+            Self::Up => egui::include_image!("../assets/impact/up.png"),
+            Self::Down => egui::include_image!("../assets/impact/down.png"),
 
-            Self::Highlight => egui::include_image!("../assets/icons/highlight.svg"),
-            Self::Undo => egui::include_image!("../assets/icons/undo.svg"),
-            Self::Redo => egui::include_image!("../assets/icons/redo.svg"),
-            Self::Search => egui::include_image!("../assets/icons/search.svg"),
-            Self::Previous => egui::include_image!("../assets/icons/previous.svg"),
-            Self::Next => egui::include_image!("../assets/icons/next.svg"),
-            Self::Plus => egui::include_image!("../assets/icons/plus.svg"),
-            Self::Minus => egui::include_image!("../assets/icons/minus.svg"),
-            Self::Width => egui::include_image!("../assets/icons/width.svg"),
-            Self::Page => egui::include_image!("../assets/icons/page.svg"),
-            Self::Delete => egui::include_image!("../assets/icons/delete.svg"),
-            Self::Close => egui::include_image!("../assets/icons/close.svg"),
-            Self::Apply => egui::include_image!("../assets/icons/apply.svg"),
-            Self::Replace => egui::include_image!("../assets/icons/replace.svg"),
-            Self::Export => egui::include_image!("../assets/icons/export.svg"),
-            Self::Minimize => egui::include_image!("../assets/icons/minimize.svg"),
-            Self::Maximize => egui::include_image!("../assets/icons/maximize.svg"),
-            Self::RotateLeft => egui::include_image!("../assets/icons/rotateleft.svg"),
-            Self::RotateRight => egui::include_image!("../assets/icons/rotateright.svg"),
-            Self::RotationMinus => egui::include_image!("../assets/icons/rotation-minus.svg"),
-            Self::RotationPlus => egui::include_image!("../assets/icons/rotation-plus.svg"),
-            Self::RotationOriginal => egui::include_image!("../assets/icons/rotation-original.svg"),
-            Self::Bold => egui::include_image!("../assets/icons/bold.svg"),
-            Self::AlignLeft => egui::include_image!("../assets/icons/alignleft.svg"),
-            Self::AlignCenter => egui::include_image!("../assets/icons/aligncenter.svg"),
-            Self::AlignRight => egui::include_image!("../assets/icons/alignright.svg"),
-            Self::Comment => egui::include_image!("../assets/icons/comment.svg"),
-            Self::Italic => egui::include_image!("../assets/icons/italic.svg"),
-            Self::Underline => egui::include_image!("../assets/icons/underline.svg"),
-            Self::Strike => egui::include_image!("../assets/icons/strike.svg"),
-            Self::Superscript => egui::include_image!("../assets/icons/superscript.svg"),
-            Self::Subscript => egui::include_image!("../assets/icons/subscript.svg"),
-            Self::AlignJustify => egui::include_image!("../assets/icons/alignjustify.svg"),
-            Self::Bullets => egui::include_image!("../assets/icons/bullets.svg"),
-            Self::OfficeExport => egui::include_image!("../assets/icons/office-export.svg"),
-            Self::PanelCollapse => egui::include_image!("../assets/icons/panel-collapse.svg"),
-            Self::PanelExpand => egui::include_image!("../assets/icons/panel-expand.svg"),
-            Self::Fullscreen => egui::include_image!("../assets/icons/fullscreen.svg"),
-            Self::Globe => egui::include_image!("../assets/icons/globe.svg"),
-            Self::Thumbnails => egui::include_image!("../assets/icons/thumbnails.svg"),
+            Self::Highlight => egui::include_image!("../assets/impact/highlight.png"),
+            Self::Undo => egui::include_image!("../assets/impact/undo.png"),
+            Self::Redo => egui::include_image!("../assets/impact/redo.png"),
+            Self::Search => egui::include_image!("../assets/impact/search.png"),
+            Self::Previous => egui::include_image!("../assets/impact/previous.png"),
+            Self::Next => egui::include_image!("../assets/impact/next.png"),
+            Self::Plus => egui::include_image!("../assets/impact/plus.png"),
+            Self::Minus => egui::include_image!("../assets/impact/minus.png"),
+            Self::Width => egui::include_image!("../assets/impact/width.png"),
+            Self::Page => egui::include_image!("../assets/impact/page.png"),
+            Self::Delete => egui::include_image!("../assets/impact/delete.png"),
+            Self::Close => egui::include_image!("../assets/impact/close.png"),
+            Self::Apply => egui::include_image!("../assets/impact/apply.png"),
+            Self::Replace => egui::include_image!("../assets/impact/replace.png"),
+            Self::Export => egui::include_image!("../assets/impact/export.png"),
+            Self::Minimize => egui::include_image!("../assets/impact/minimize.png"),
+            Self::Maximize => egui::include_image!("../assets/impact/maximize.png"),
+            Self::RotateLeft => egui::include_image!("../assets/impact/rotateleft.png"),
+            Self::RotateRight => egui::include_image!("../assets/impact/rotateright.png"),
+            Self::RotationMinus => egui::include_image!("../assets/impact/rotation-minus.png"),
+            Self::RotationPlus => egui::include_image!("../assets/impact/rotation-plus.png"),
+            Self::RotationOriginal => {
+                egui::include_image!("../assets/impact/rotation-original.png")
+            }
+            Self::Bold => egui::include_image!("../assets/impact/bold.png"),
+            Self::AlignLeft => egui::include_image!("../assets/impact/alignleft.png"),
+            Self::AlignCenter => egui::include_image!("../assets/impact/aligncenter.png"),
+            Self::AlignRight => egui::include_image!("../assets/impact/alignright.png"),
+            Self::Comment => egui::include_image!("../assets/impact/comment.png"),
+            Self::Italic => egui::include_image!("../assets/impact/italic.png"),
+            Self::Underline => egui::include_image!("../assets/impact/underline.png"),
+            Self::Strike => egui::include_image!("../assets/impact/strike.png"),
+            Self::Superscript => egui::include_image!("../assets/impact/superscript.png"),
+            Self::Subscript => egui::include_image!("../assets/impact/subscript.png"),
+            Self::AlignJustify => egui::include_image!("../assets/impact/alignjustify.png"),
+            Self::Bullets => egui::include_image!("../assets/impact/bullets.png"),
+            Self::OfficeExport => egui::include_image!("../assets/impact/office-export.png"),
+            Self::PanelCollapse => egui::include_image!("../assets/impact/panel-collapse.png"),
+            Self::PanelExpand => egui::include_image!("../assets/impact/panel-expand.png"),
+            Self::Fullscreen => egui::include_image!("../assets/impact/fullscreen.png"),
+            Self::Globe => egui::include_image!("../assets/impact/globe.png"),
+            Self::Thumbnails => egui::include_image!("../assets/impact/thumbnails.png"),
         }
     }
 }
@@ -315,7 +320,7 @@ pub fn draw(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
     let image = egui::Image::new(icon.source(p.ctx())).fit_to_exact_size(r.size());
     if let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(p.ctx(), r.size()) {
         let tint = if color == Color32::from_gray(170) {
-            Color32::from_white_alpha(70)
+            Color32::from_white_alpha(110)
         } else {
             Color32::WHITE
         };
@@ -327,6 +332,103 @@ pub fn draw(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
         );
     }
 }
+// The keycaps are cool blue, the symbols warm orange or ivory. Preserve
+// their antialiased edges and map ivory to ink for contrast on light panels.
+fn palette_pixel([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    let coverage = (f32::from(r) - 48.).clamp(0., 96.) / 96.;
+    let warmth = (f32::from(r) - f32::from(b) - 52.).clamp(0., 86.) / 86.;
+    let blend =
+        |ink: u8, copper: u8| (f32::from(ink) * (1. - warmth) + f32::from(copper) * warmth) as u8;
+    [
+        blend(30, r.min(223)),
+        blend(49, g.min(94)),
+        blend(73, 12),
+        (coverage * f32::from(a)) as u8,
+    ]
+}
+
+fn panel_source(icon: Icon) -> Option<egui::ImageSource<'static>> {
+    Some(match icon {
+        Icon::Select => egui::include_image!("../assets/palette/Select.png"),
+        Icon::Line => egui::include_image!("../assets/palette/Line.png"),
+        Icon::Circle => egui::include_image!("../assets/palette/Circle.png"),
+        Icon::Square => egui::include_image!("../assets/palette/Square.png"),
+        Icon::Rectangle => egui::include_image!("../assets/palette/Rectangle.png"),
+        Icon::Table => egui::include_image!("../assets/palette/Table.png"),
+        Icon::Close => egui::include_image!("../assets/palette/Close.png"),
+        Icon::PanelCollapse => egui::include_image!("../assets/palette/PanelCollapse.png"),
+        Icon::PanelExpand => egui::include_image!("../assets/palette/PanelExpand.png"),
+        Icon::RotationPlus => egui::include_image!("../assets/palette/RotationPlus.png"),
+        Icon::RotationMinus => egui::include_image!("../assets/palette/RotationMinus.png"),
+        Icon::RotationOriginal => egui::include_image!("../assets/palette/RotationOriginal.png"),
+        Icon::Apply => egui::include_image!("../assets/palette/Apply.png"),
+        Icon::Delete => egui::include_image!("../assets/palette/Delete.png"),
+        Icon::Replace => egui::include_image!("../assets/palette/Replace.png"),
+        Icon::Image => egui::include_image!("../assets/palette/Image.png"),
+        Icon::Edit => egui::include_image!("../assets/palette/Edit.png"),
+        Icon::Move => egui::include_image!("../assets/palette/Move.png"),
+        Icon::Previous => egui::include_image!("../assets/palette/Previous.png"),
+        Icon::Next => egui::include_image!("../assets/palette/Next.png"),
+        Icon::Up => egui::include_image!("../assets/palette/Up.png"),
+        Icon::Down => egui::include_image!("../assets/palette/Down.png"),
+        Icon::Highlight => egui::include_image!("../assets/palette/Highlight.png"),
+        Icon::SelectAll => egui::include_image!("../assets/palette/SelectAll.png"),
+        Icon::Bold => egui::include_image!("../assets/palette/Bold.png"),
+        Icon::Italic => egui::include_image!("../assets/palette/Italic.png"),
+        Icon::Underline => egui::include_image!("../assets/palette/Underline.png"),
+        Icon::Strike => egui::include_image!("../assets/palette/Strike.png"),
+        Icon::Superscript => egui::include_image!("../assets/palette/Superscript.png"),
+        Icon::Subscript => egui::include_image!("../assets/palette/Subscript.png"),
+        Icon::AlignLeft => egui::include_image!("../assets/palette/AlignLeft.png"),
+        Icon::AlignCenter => egui::include_image!("../assets/palette/AlignCenter.png"),
+        Icon::AlignRight => egui::include_image!("../assets/palette/AlignRight.png"),
+        Icon::AlignJustify => egui::include_image!("../assets/palette/AlignJustify.png"),
+        Icon::Bullets => egui::include_image!("../assets/palette/Bullets.png"),
+        Icon::Text => egui::include_image!("../assets/palette/Text.png"),
+        _ => return None,
+    })
+}
+
+fn palette_icon(p: &egui::Ui, icon: Icon, rect: Rect, enabled: bool) {
+    egui::Image::new(panel_source(icon).unwrap_or_else(|| icon.source(p.ctx())))
+        .tint(Color32::from_white_alpha(if enabled { 255 } else { 110 }))
+        .paint_at(p, rect);
+}
+
+fn dialog_icon(p: &egui::Painter, icon: Icon, rect: Rect, enabled: bool) {
+    let egui::ImageSource::Bytes { uri, bytes } = icon.source(p.ctx()) else {
+        return draw(p, icon, rect, Color32::WHITE);
+    };
+    let key = egui::Id::new(("light-key", uri.as_ref()));
+    let cached = p
+        .ctx()
+        .data(|data| data.get_temp::<egui::TextureHandle>(key));
+    let texture = cached.unwrap_or_else(|| {
+        let mut pixels = image::load_from_memory(bytes.as_ref())
+            .expect("bundled command PNG")
+            .into_rgba8();
+        for pixel in pixels.pixels_mut() {
+            pixel.0 = palette_pixel(pixel.0);
+        }
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [pixels.width() as usize, pixels.height() as usize],
+            pixels.as_raw(),
+        );
+        let handle = p
+            .ctx()
+            .load_texture(format!("light-{uri}"), image, Default::default());
+        p.ctx()
+            .data_mut(|data| data.insert_temp(key, handle.clone()));
+        handle
+    });
+    p.image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+        Color32::from_white_alpha(if enabled { 255 } else { 110 }),
+    );
+}
+
 pub fn button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -353,52 +455,74 @@ pub fn button(
         enabled && response.hovered(),
         if motion { 0.14 } else { 0. },
     );
-    let face = rect.shrink(2.).translate(Vec2::new(0., -h));
-    if active {
-        ui.painter()
-            .rect_filled(face.expand(2.), 14., Color32::from_rgb(65, 37, 23));
-        ui.painter()
-            .rect_filled(face, 12., Color32::from_rgb(94, 48, 22));
-        ui.painter().rect_stroke(
-            face,
-            12.,
-            Stroke::new(1., Color32::from_rgb(239, 132, 49)),
-            StrokeKind::Inside,
-        );
-    } else if h > 0. {
-        ui.painter().rect_filled(
-            face,
-            12.,
-            Color32::from_rgba_unmultiplied(239, 132, 49, (h * 40.) as u8),
-        );
-    }
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            face.expand(1.),
-            12.,
-            Stroke::new(2., Color32::from_rgb(255, 194, 125)),
-            StrokeKind::Inside,
-        );
-    }
-    draw(
-        ui.painter(),
+    let face = rect.shrink(2.);
+    if matches!(
         icon,
-        Rect::from_center_size(face.center(), Vec2::splat((size - 10.).clamp(21., 28.) + h)),
-        if enabled {
-            INK
+        Icon::PanelCollapse
+            | Icon::PanelExpand
+            | Icon::RotationMinus
+            | Icon::RotationPlus
+            | Icon::RotationOriginal
+    ) {
+        palette_icon(ui, icon, face, enabled);
+    } else {
+        draw(
+            ui.painter(),
+            icon,
+            face,
+            if enabled {
+                INK
+            } else {
+                Color32::from_gray(170)
+            },
+        );
+    }
+    // Draw the outline last and keep the entire stroke within the hit target.
+    if active || h > 0. || response.has_focus() {
+        let color = if response.has_focus() {
+            Color32::from_rgb(255, 194, 125)
+        } else if active {
+            ACCENT
         } else {
-            Color32::from_gray(170)
-        },
-    );
+            Color32::from_rgb(255, 184, 110)
+        };
+        ui.painter().rect_stroke(
+            rect.shrink(0.5),
+            size * 0.18,
+            Stroke::new(
+                if active || response.has_focus() {
+                    2.
+                } else {
+                    h
+                },
+                color,
+            ),
+            StrokeKind::Inside,
+        );
+    }
     response
 }
 pub fn chip(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> Response {
+    chip_on(ui, icon, label, active, Surface::Panel)
+}
+pub fn title_key(ui: &mut egui::Ui, icon: Icon) -> Response {
+    chip_on(ui, icon, "", false, Surface::Title)
+}
+enum Surface {
+    Panel,
+    Title,
+    Dialog,
+}
+pub fn dialog_close(ui: &mut egui::Ui) -> Response {
+    chip_on(ui, Icon::Close, "", false, Surface::Dialog)
+}
+fn chip_on(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool, surface: Surface) -> Response {
     let enabled = ui.is_enabled();
     let text_width = if label.is_empty() {
         0.
     } else {
         ui.fonts_mut(|f| {
-            f.layout_no_wrap(label.into(), egui::FontId::proportional(12.), INK)
+            f.layout_no_wrap(label.into(), egui::FontId::proportional(13.), INK)
                 .size()
                 .x
                 + 8.
@@ -426,25 +550,21 @@ pub fn chip(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> Respons
         ui.painter()
             .rect_stroke(rect, 8., Stroke::new(1., ACCENT), StrokeKind::Inside);
     }
-    draw(
-        ui.painter(),
-        icon,
-        Rect::from_center_size(
-            Pos2::new(rect.left() + 15., rect.center().y),
-            Vec2::splat(23.),
-        ),
-        if enabled {
-            INK
-        } else {
-            Color32::from_gray(170)
-        },
+    let key_rect = Rect::from_center_size(
+        Pos2::new(rect.left() + 15., rect.center().y),
+        Vec2::splat(25.),
     );
+    match surface {
+        Surface::Panel => palette_icon(ui, icon, key_rect, enabled),
+        Surface::Dialog => dialog_icon(ui.painter(), icon, key_rect, enabled),
+        Surface::Title => draw(ui.painter(), icon, key_rect, Color32::WHITE),
+    }
     if !label.is_empty() {
         ui.painter().text(
             Pos2::new(rect.left() + 30., rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            egui::FontId::proportional(12.),
+            egui::FontId::proportional(13.),
             INK,
         );
     }
@@ -523,14 +643,21 @@ mod tests {
             Icon::Globe,
             Icon::Thumbnails,
         ] {
-            let loaded = egui::Image::new(icon.source(&ctx))
-                .fit_to_exact_size(Vec2::splat(96.))
-                .load_for_size(&ctx, Vec2::splat(96.));
-            let Ok(egui::load::TexturePoll::Ready { texture }) = loaded else {
-                panic!("Icon could not render: {icon:?}")
+            // PNG decoding is asynchronous. Wait only for pending textures.
+            let image = egui::Image::new(icon.source(&ctx)).fit_to_exact_size(Vec2::splat(96.));
+            let start = std::time::Instant::now();
+            let texture = loop {
+                match image.load_for_size(&ctx, Vec2::splat(96.)) {
+                    Ok(egui::load::TexturePoll::Ready { texture }) => break texture,
+                    Ok(egui::load::TexturePoll::Pending { .. })
+                        if start.elapsed().as_secs() < 5 =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("Icon {icon:?} failed to load: {error}"),
+                    Ok(_) => panic!("Icon {icon:?} timed out"),
+                }
             };
-            // SizedTexture.size is the SVG's intrinsic 32pt size. Verify the
-            // uploaded pixel buffer, which must use the requested resolution.
             let manager = ctx.tex_manager();
             assert_eq!(manager.read().meta(texture.id).unwrap().size, [96, 96]);
         }
@@ -541,19 +668,80 @@ mod tests {
 #[test]
 fn horizontal_controls_keep_visible_pixels_with_relief_effects() {
     for bytes in [
-        include_bytes!("../assets/icons/minimize.svg").as_slice(),
-        include_bytes!("../assets/icons/minus.svg").as_slice(),
+        include_bytes!("../assets/impact/minimize.png").as_slice(),
+        include_bytes!("../assets/impact/minus.png").as_slice(),
     ] {
-        let tree = resvg::usvg::Tree::from_data(bytes, &Default::default()).unwrap();
-        let mut pixels = resvg::tiny_skia::Pixmap::new(32, 32).unwrap();
-        resvg::render(
-            &tree,
-            resvg::tiny_skia::Transform::identity(),
-            &mut pixels.as_mut(),
+        let pixels = image::load_from_memory(bytes)
+            .unwrap()
+            .thumbnail(24, 24)
+            .to_rgb8();
+        assert!(pixels.pixels().filter(|p| p[0] > 170 && p[1] > 60).count() > 15);
+    }
+}
+
+#[test]
+fn palette_removes_blue_keycaps_and_keeps_contrast() {
+    assert_eq!(palette_pixel([34, 44, 58, 255])[3], 0);
+    assert_eq!(palette_pixel([246, 232, 210, 255]), [30, 49, 73, 255]);
+    assert_eq!(palette_pixel([255, 124, 10, 255]), [223, 94, 12, 255]);
+}
+
+#[test]
+fn panel_art_has_clear_edges_and_visible_centres() {
+    for icon in [
+        Icon::Select,
+        Icon::Line,
+        Icon::Circle,
+        Icon::Square,
+        Icon::Rectangle,
+        Icon::Table,
+        Icon::Close,
+        Icon::PanelCollapse,
+        Icon::PanelExpand,
+        Icon::RotationPlus,
+        Icon::RotationMinus,
+        Icon::RotationOriginal,
+        Icon::Apply,
+        Icon::Delete,
+        Icon::Replace,
+        Icon::Image,
+        Icon::Edit,
+        Icon::Move,
+        Icon::Previous,
+        Icon::Next,
+        Icon::Up,
+        Icon::Down,
+        Icon::Highlight,
+        Icon::SelectAll,
+        Icon::Bold,
+        Icon::Italic,
+        Icon::Underline,
+        Icon::Strike,
+        Icon::Superscript,
+        Icon::Subscript,
+        Icon::AlignLeft,
+        Icon::AlignCenter,
+        Icon::AlignRight,
+        Icon::AlignJustify,
+        Icon::Bullets,
+        Icon::Text,
+    ] {
+        let egui::ImageSource::Bytes { bytes, .. } = panel_source(icon).unwrap() else {
+            panic!()
+        };
+        let pixels = image::load_from_memory(bytes.as_ref())
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(pixels.dimensions(), (96, 96));
+        assert!(
+            pixels
+                .enumerate_pixels()
+                .all(|(x, y, p)| (x > 0 && y > 0 && x < 95 && y < 95) || p[3] == 0),
+            "{icon:?} edge"
         );
         assert!(
-            pixels.pixels().iter().filter(|p| p.alpha() > 100).count() > 20,
-            "Horizontal icon must be visible"
+            pixels.pixels().filter(|p| p[3] > 160).count() > 200,
+            "{icon:?}"
         );
     }
 }

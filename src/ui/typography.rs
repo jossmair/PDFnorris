@@ -826,10 +826,15 @@ impl App {
     }
     #[cfg(test)]
     pub(super) fn commit_text_selection(&mut self, s: &Selection) -> Result<Target> {
-        self.commit_text_layout(s, false)
+        self.commit_text_layout(s, false, false)
     }
 
-    pub(super) fn commit_text_layout(&mut self, s: &Selection, fixed_rows: bool) -> Result<Target> {
+    pub(super) fn commit_text_layout(
+        &mut self,
+        s: &Selection,
+        fixed_rows: bool,
+        keep_frame: bool,
+    ) -> Result<Target> {
         let locale = self.locale;
         let p = self
             .editor
@@ -847,7 +852,8 @@ impl App {
             .map(|(key, f)| f.bytes().map(|b| (key.clone(), b)))
             .collect();
         let mut fonts = fonts?;
-        let rich = !data.spans.is_empty()
+        let rich = keep_frame
+            || !data.spans.is_empty()
             || data.line_spacing.is_some()
             || s.align != s.original_align
             || self

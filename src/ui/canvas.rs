@@ -46,14 +46,18 @@ impl App {
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(227, 234, 244))
-                    .inner_margin(12.),
+                    .inner_margin(if self.editor.is_some() { 12. } else { 0. }),
             )
             .show(root, |ui| {
                 let had_viewport = self.canvas.is_positive();
                 self.canvas = ui.max_rect();
                 let Some(e) = &self.editor else {
                     let welcome = ui.max_rect();
-                    let logo_height = (welcome.height() * 0.28).clamp(120., 240.);
+                    let compact = welcome.height() < 370.;
+                    if !compact && welcome.width() > 560. {
+                        egui::Image::from_bytes("bytes://welcome-impact.png", include_bytes!("../../assets/welcome-impact.png").as_slice()).maintain_aspect_ratio(false).paint_at(ui,welcome);
+                    }
+                    let logo_height = (welcome.height() * 0.41).min(welcome.width()*0.48).min(320.);
                     let logo_size = Vec2::new(logo_height * 4. / 3., logo_height);
                     let signature = Rect::from_min_size(
                         Pos2::new(welcome.center().x - logo_size.x / 2., welcome.top() + 12.),
@@ -83,24 +87,33 @@ impl App {
                             .color(Color32::from_rgb(25, 30, 37)),
                     );
                     ui.vertical_centered(|ui| {
-                        ui.add_space(((welcome.height() - 170.) / 2.).max(12.));
-                        let r = ui
-                            .allocate_exact_size(Vec2::splat(48.), egui::Sense::hover())
-                            .0;
-                        icons::draw(ui.painter(), Icon::Open, r, Color32::WHITE);
-                        ui.add_space(16.);
-                        ui.heading(locale.text("Ouvrir un document PDF"));
-                        ui.add_space(8.);
-                        ui.label(
-                            egui::RichText::new(locale.text(
-                                "Glissez votre PDF dans cette fenêtre ou choisissez un fichier.",
-                            ))
-                            .color(Color32::from_rgb(42, 61, 89)),
-                        );
-                        ui.add_space(18.);
-                        if icons::small(ui, Icon::Open, locale.text("Choisir un fichier…"))
-                            .clicked()
-                        {
+                        ui.add_space((welcome.height()*0.5-12.).max(logo_height + 24.));
+                        if !compact {
+                            ui.heading(egui::RichText::new(locale.text("Ouvrir un document PDF")).size(23.).strong().color(icons::INK));
+                            ui.add_space(6.);
+                            ui.label(egui::RichText::new(locale.text("Glissez votre PDF dans cette fenêtre ou choisissez un fichier.")).size(15.).color(icons::INK));
+                            ui.add_space(18.);
+                        }
+                        ui.spacing_mut().button_padding = Vec2::new(20., 10.);
+                        ui.spacing_mut().icon_spacing = 12.;
+                        let folder = egui::Image::from_bytes(
+                            "bytes://welcome-folder.png",
+                            include_bytes!("../../assets/welcome-folder.png").as_slice(),
+                        ).fit_to_exact_size(Vec2::new(42., 28.));
+                        let open = egui::Button::image_and_text(
+                            folder,
+                            egui::RichText::new(locale.text("Choisir un fichier…"))
+                                .size(16.).strong().color(Color32::WHITE),
+                        )
+                        .min_size(Vec2::new(0., 48.))
+                        .fill(icons::RAIL)
+                        .stroke(egui::Stroke::new(1., Color32::from_rgb(50, 65, 87)))
+                        .corner_radius(14.);
+                        let response = ui.add(open);
+                        if response.hovered() || response.has_focus() {
+                            ui.painter().rect_stroke(response.rect.expand(2.),14.,egui::Stroke::new(2.,icons::ACCENT),egui::StrokeKind::Outside);
+                        }
+                        if response.clicked() {
                             self.pick_open();
                         }
                     });

@@ -412,10 +412,10 @@ impl App {
         style.spacing.interact_size = Vec2::new(30., 30.);
         style
             .text_styles
-            .insert(egui::TextStyle::Body, egui::FontId::proportional(13.));
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.));
         style
             .text_styles
-            .insert(egui::TextStyle::Button, egui::FontId::proportional(12.));
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.));
         style.visuals.override_text_color = Some(icons::INK);
         style.visuals.panel_fill = Color32::from_rgb(249, 251, 254);
         style.visuals.selection.bg_fill = Color32::from_rgb(255, 220, 184);
@@ -718,13 +718,51 @@ impl App {
         if let Some(lines) = displayed {
             s.draft = lines;
         }
-        let (target, result) = match self.commit_text_layout(&s, fixed_rows) {
+        // Ink bounds discard the unused width and empty rows of an edited paragraph.
+        let mut keep_frame = false;
+        if matches!(s.target, Target::Block(_))
+            && let Some(size) = inline.displayed_frame
+            && size.is_finite()
+            && size.x > 0.
+            && size.y > 0.
+            && s.draft != inline.original
+        {
+            let view = s.view_rect(&inline.view);
+            if s.draft.split('\n').count() != inline.original.split('\n').count()
+                || size.x > view.width() + 0.1
+            {
+                s.rect = inline
+                    .view
+                    .view_rect_to_user([
+                        view.left(),
+                        view.top(),
+                        view.left() + size.x,
+                        view.top() + size.y,
+                    ])
+                    .map(f64::from);
+                // Native single-line text uses its PDF leading for inserted
+                // rows. The formatted writer otherwise defaults to 1.5 em.
+                if s.line_spacing.is_none()
+                    && s.draft.contains('\n')
+                    && let Some(source) = inline.source.as_ref().filter(|b| b.rows.len() == 1)
+                    && let Some(line) = source.lines.first().and_then(|i| inline.lines.get(*i))
+                {
+                    s.line_spacing =
+                        Some((line.wrap_leading() / line.size.max(0.1)).clamp(0.5, 5.));
+                }
+                keep_frame = true;
+            }
+        }
+        let (target, result) = match self.commit_text_layout(&s, fixed_rows, keep_frame) {
             Ok(target) => (target, Ok(())),
             Err(error) => (s.target, Err(error)),
         };
         if self.changed(result, s.page) {
             inline.committed = true;
             inline.selection.target = target;
+            if keep_frame {
+                inline.selection.rect = s.rect;
+            }
             self.selected = self
                 .selection_for(s.page, target)
                 .or_else(|| Some(inline.selection.clone()));

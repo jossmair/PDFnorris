@@ -24,6 +24,7 @@ pub struct Inline {
     last_layout: Option<Arc<egui::Galley>>,
     pub view: PageInfo,
     pub screen: Rect,
+    pub(super) displayed_frame: Option<Vec2>,
     pub reflow: bool,
     pub(super) initial_pointer: Option<Vec2>,
     pub(super) grouping_revision: u8,
@@ -177,6 +178,7 @@ impl Inline {
                 .cloned()
                 .ok_or("Page introuvable.")?,
             screen: Rect::NOTHING,
+            displayed_frame: None,
             reflow: false,
             initial_pointer: None,
             grouping_revision: editor.text_grouping_revision(),
@@ -990,6 +992,8 @@ impl Inline {
             }
         }
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(width.max(galley.size().x), height));
+        // Keep document units from the frame that actually painted the glyphs.
+        self.displayed_frame = angle.is_none().then(|| bounds.size() / zoom);
         self.screen = [
             bounds.left_top(),
             bounds.right_top(),

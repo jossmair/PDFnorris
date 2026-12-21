@@ -554,7 +554,7 @@ impl App {
             }
         }
         ui.add_space(10.);
-        if icons::small(ui, Icon::Select, locale.text("Tout sélectionner")).clicked() {
+        if icons::small(ui, Icon::SelectAll, locale.text("Tout sélectionner")).clicked() {
             if let Some(e) = &self.editor {
                 match e.drawings(self.page) {
                     Ok(items) => {
