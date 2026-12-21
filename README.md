@@ -33,13 +33,15 @@
 Sélectionnez un bloc, modifiez son texte et ajustez sa mise en forme dans le panneau de droite.
 Police, taille, couleurs, alignement, puces et interligne : les réglages restent à portée de main.
 
-[![Texte d’un scan sélectionné après OCR dans PDFnorris V1.13](assets/screenshots/modifier-ocr-v113.jpg)](assets/screenshots/modifier-ocr-v113.jpg)
+[![Un texte sélectionné dans PDFnorris V1.27](assets/screenshots/pdfnorris-v127-modifier.webp)](assets/screenshots/pdfnorris-v127-modifier.webp)
 
-## Nouvel accueil et nouveaux pictogrammes
+## PDFnorris V1.27 en images
 
 La version V1.27 renouvelle l’accueil et les icônes de la barre d’outils et du panneau de propriétés.
 
-[![Planche des nouveaux pictogrammes](assets/planche-impact.png)](assets/planche-impact.png)
+| Ouvrir un PDF | Réorganiser les pages | Dessiner sur un PDF |
+| --- | --- | --- |
+| [![Ouvrir un PDF dans PDFnorris](assets/screenshots/pdfnorris-v127-accueil.webp)](assets/screenshots/pdfnorris-v127-accueil.webp) | [![Réorganiser les pages dans PDFnorris](assets/screenshots/pdfnorris-v127-pages.webp)](assets/screenshots/pdfnorris-v127-pages.webp) | [![Dessiner sur un PDF dans PDFnorris](assets/screenshots/pdfnorris-v127-dessin.webp)](assets/screenshots/pdfnorris-v127-dessin.webp) |
 
 
 ## Lire en plein écran
@@ -52,9 +54,6 @@ Dans Lecture, utilisez l’icône plein écran ou **F11**. La main est activée 
 | :--- | :--- | :--- |
 | Lire, rechercher, surligner et commenter. | Corriger un texte, ajouter une image, dessiner et compléter un tableau. | Assembler des PDF, réordonner, dupliquer, tourner ou extraire des pages. |
 
-| Lecture d’une fiche de fractions | Aide intégrée |
-| --- | --- |
-| [![Fiche synthétique en Lecture dans PDFnorris V1.13](assets/screenshots/lecture-v113.jpg)](assets/screenshots/lecture-v113.jpg) | [![Aide en anglais dans PDFnorris V1.13](assets/screenshots/aide-v113.jpg)](assets/screenshots/aide-v113.jpg) |
 
 ## Corriger une consigne
 
