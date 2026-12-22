@@ -1,5 +1,10 @@
 # PDFnorris — notes de version
 
+## V1.28 - Nouvelle icône orange
+
+- Harmonise l’icône du logiciel, de l’installeur et du paquet Microsoft Store avec La Salle des Boss, sans changement fonctionnel.
+
+
 ## V1.27 - Nouvel accueil et cadre de texte
 
 - Un nouvel accueil et de nouveaux pictogrammes rendent les commandes de lecture et d’édition plus faciles à repérer.

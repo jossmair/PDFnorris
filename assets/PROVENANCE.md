@@ -8,7 +8,7 @@
 
 ## Ressources incorporées au logiciel
 
-- Le PNG transparent `pdfnorris.png` au chapeau de shérif a été fourni par le propriétaire du projet. `examples/app_icon.rs` produit `pdfnorris-ui.png` et les neuf tailles de `pdfnorris.ico` pour Windows. Le SVG précédent reste archivé.
+- `pdfnorris.png` : nouvelle icône orange de La Salle des Boss, issue du visuel `assets/icones-dorees/pdfnorris.webp` et du filtre `teintes.svg#pdfnorris` du site (commit `c18ee7b917e56a09e8ef15de66013f77516a99cc`). Transparence d’origine conservée ; couleur intégrée au PNG. `pdfnorris-ui.png` (96 × 96) et `pdfnorris.ico` (16, 20, 24, 32, 40, 48, 64, 128 et 256 px) utilisent le même visuel. Le SVG antérieur reste archivé.
 - `pdfnorris-welcome.png` : visuel d’accueil fourni pour l’application, conservé avec sa transparence.
 - `welcome-impact.png` est une illustration originale générée avec ImageGen pour cet accueil. Elle est indépendante du logo et du slogan localisé.
 - Les commandes et drapeaux dans `impact/` sont des PNG de 96 × 96 pixels découpés dans trois planches créées avec ImageGen. La première planche est `planche-impact.png`. Les curseurs conservent leurs SVG.
