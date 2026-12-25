@@ -29,7 +29,7 @@ enum Gesture {
     },
 }
 type PreviewResult = Result<(pdfcraft_render::RenderedPage, Vec<u8>)>;
-struct Preview {
+pub(super) struct Preview {
     rx: Option<Receiver<PreviewResult>>,
     background: Option<egui::TextureHandle>,
     layer: Option<egui::TextureHandle>,
@@ -90,7 +90,7 @@ pub(super) fn oriented_resize(source: Rect, frame: [Pos2; 4], corner: usize, del
     )
 }
 
-fn map_rect(rect: Rect, from: Rect, to: Rect) -> Rect {
+pub(super) fn map_rect(rect: Rect, from: Rect, to: Rect) -> Rect {
     let scale = to.size() / from.size();
     Rect::from_min_max(
         to.min + (rect.min - from.min) * scale,
@@ -630,17 +630,22 @@ impl State {
             self.preview = None;
             return None;
         }
-        if let Some(result) = preview.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            preview.rx = None;
+        preview.poll(ctx)
+    }
+}
+impl Preview {
+    pub(super) fn poll(&mut self, ctx: &egui::Context) -> Option<String> {
+        if let Some(result) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.rx = None;
             match result {
                 Ok((background, rgba)) => {
                     let size = [background.width as usize, background.height as usize];
-                    preview.background = Some(ctx.load_texture(
+                    self.background = Some(ctx.load_texture(
                         "mixed-background",
                         egui::ColorImage::from_rgba_premultiplied(size, &background.rgba),
                         Default::default(),
                     ));
-                    preview.layer = Some(ctx.load_texture(
+                    self.layer = Some(ctx.load_texture(
                         "mixed-layer",
                         egui::ColorImage::from_rgba_premultiplied(size, &rgba),
                         Default::default(),
@@ -649,7 +654,7 @@ impl State {
                 Err(e) => return Some(e),
             }
         }
-        if preview.rx.is_some() {
+        if self.rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         None
@@ -693,34 +698,36 @@ impl App {
         let Some(e) = &self.editor else {
             return;
         };
-        // An image may overlap paints that cannot be isolated by the selection inventory.
-        // Leave the composed background in place and move its contour independently.
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|s| s.page == page && s.is_image)
-            || use_outline_gesture(e)
-        {
-            return;
+        self.marquee.preview = Self::prepare_layer(ctx, e, page, targets, self.zoom);
+    }
+    pub(super) fn prepare_layer(
+        ctx: &egui::Context,
+        e: &Editor,
+        page: usize,
+        targets: Vec<MixedTarget>,
+        zoom: f32,
+    ) -> Option<Preview> {
+        if use_outline_gesture(e) {
+            return None;
         }
-        let doc = e.doc.clone();
-        let scale = (self.zoom * ctx.pixels_per_point()).clamp(0.5, 2.);
+        let bytes = e.bytes.clone();
+        let info = e.info.pages.get(page)?;
+        let scale = (zoom * ctx.pixels_per_point())
+            .clamp(0.5, 2.)
+            .min(1800. / info.width.max(info.height).max(1.));
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
-        self.marquee.preview = Some(Preview {
+        let preview = Preview {
             rx: Some(rx),
             background: None,
             layer: None,
             offset: Vec2::ZERO,
             resized: None,
             committed: false,
-        });
+        };
         std::thread::spawn(move || {
             let result = pdfnorris::document::guarded(|| {
-                let e = Editor::from_bytes(
-                    pdfcraft_cos::write_full(&doc, &Default::default())
-                        .map_err(|e| e.to_string())?,
-                )?;
+                let e = Editor::from_bytes(bytes.as_ref().clone())?;
                 let render = |bytes| -> Result<_> {
                     let mut renderer =
                         pdfcraft_render::PageRenderer::new(bytes, Default::default());
@@ -762,6 +769,7 @@ impl App {
             let _ = tx.send(result);
             ctx.request_repaint();
         });
+        Some(preview)
     }
     // A box selection or Shift-click may leave one individual line.
     // A compound PDF paint must remain a group, even if its first path is a line.
@@ -1161,32 +1169,6 @@ impl App {
             || corners(screen(group).expand(3.)),
             |quad| quad.map(screen_point),
         );
-        if self.marquee.page == page
-            && let Some(preview) = &self.marquee.preview
-            && self.marquee.page_texture(page).is_some()
-            && let Some(texture) = &preview.layer
-        {
-            let delta = match self.marquee.gesture {
-                Some(Gesture::Move { delta, .. }) => delta,
-                _ => preview.offset,
-            };
-            let resized = match self.marquee.gesture {
-                Some(Gesture::Resize { current, .. }) => Some((group, current)),
-                _ => preview.resized,
-            };
-            let image = resized.map_or_else(
-                || sheet.translate(delta * zoom),
-                |(from, to)| map_rect(sheet, screen(from), screen(to)),
-            );
-            ui.painter()
-                .with_clip_rect(sheet.intersect(ui.clip_rect()))
-                .image(
-                    texture.id(),
-                    image,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
-                    Color32::WHITE,
-                );
-        }
         let rotation_active =
             if self.marquee.page == page && self.marquee.gesture.is_none() && group.is_positive() {
                 let (active, angle) = rotation_handle(
@@ -1303,6 +1285,32 @@ impl App {
                 None => {}
             }
         }
+        if self.marquee.page == page
+            && let Some(preview) = &self.marquee.preview
+            && self.marquee.page_texture(page).is_some()
+            && let Some(texture) = &preview.layer
+        {
+            let delta = match self.marquee.gesture {
+                Some(Gesture::Move { delta, .. }) => delta,
+                _ => preview.offset,
+            };
+            let resized = match self.marquee.gesture {
+                Some(Gesture::Resize { current, .. }) => Some((group, current)),
+                _ => preview.resized,
+            };
+            let image = resized.map_or_else(
+                || sheet.translate(delta * zoom),
+                |(from, to)| map_rect(sheet, screen(from), screen(to)),
+            );
+            ui.painter()
+                .with_clip_rect(sheet.intersect(ui.clip_rect()))
+                .image(
+                    texture.id(),
+                    image,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+                    Color32::WHITE,
+                );
+        }
         if self.marquee.page == page {
             if let Some(Gesture::Box { start, current, .. }) = self.marquee.gesture {
                 let area = screen(Rect::from_two_pos(start, current));
@@ -1326,6 +1334,32 @@ impl App {
                 Some(Gesture::Resize { current, .. }) => current,
                 _ => group.translate(delta),
             };
+            if self.marquee.is_moving()
+                && self.marquee.page_texture(page).is_none()
+                && let Some(frame) = self.raster.frames.get(&page)
+            {
+                if let Some(quad) = rotated {
+                    drag_pixels(
+                        ui,
+                        frame.texture.id(),
+                        sheet,
+                        screen(group),
+                        screen(displayed),
+                        quad.map(screen_point),
+                    );
+                } else {
+                    for item in &self.marquee.selected {
+                        drag_pixels(
+                            ui,
+                            frame.texture.id(),
+                            sheet,
+                            screen(group),
+                            screen(displayed),
+                            corners(screen(bounds(item, p))),
+                        );
+                    }
+                }
+            }
             for item in self.marquee.selected.iter().filter(|_| rotated.is_none()) {
                 let item = bounds(item, p);
                 let item = if group.is_positive() {
@@ -1492,5 +1526,38 @@ impl App {
             self.text_selection = None;
             self.finish_mixed_selection(ui.ctx(), page);
         }
+    }
+}
+
+// Reuse existing GPU pixels while the isolated layer is being rendered.
+// UVs follow the actual four corners, including rotated images.
+pub(super) fn drag_pixels(
+    ui: &egui::Ui,
+    id: egui::TextureId,
+    sheet: Rect,
+    from: Rect,
+    to: Rect,
+    quad: [Pos2; 4],
+) {
+    if !from.is_positive() || !to.is_positive() || !sheet.is_positive() {
+        return;
+    }
+    let mut mesh = egui::Mesh::with_texture(id);
+    for point in quad {
+        let uv = (point - sheet.min) / sheet.size();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: to.min + (point - from.min) * (to.size() / from.size()),
+            uv: Pos2::new(uv.x, uv.y),
+            color: Color32::from_white_alpha(226),
+        });
+    }
+    mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+    ui.painter()
+        .with_clip_rect(sheet.intersect(ui.clip_rect()))
+        .add(egui::Shape::mesh(mesh));
+}
+impl Preview {
+    pub(super) fn textures(&self) -> Option<(egui::TextureId, egui::TextureId)> {
+        Some((self.background.as_ref()?.id(), self.layer.as_ref()?.id()))
     }
 }

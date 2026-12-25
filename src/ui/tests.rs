@@ -5314,7 +5314,7 @@ fn properties_recenter_the_page_in_the_visible_canvas_and_keep_manual_zoom() {
 }
 
 #[test]
-fn large_pdf_uses_a_selection_frame_until_an_image_drag_is_released() {
+fn large_pdf_draws_image_pixels_at_current_pointer_before_release() {
     for tool in [Tool::Select, Tool::Move] {
         let (ctx, mut app) = setup();
         let doc = pdfcraft_create::blank(595., 842., 120).unwrap();
@@ -5350,7 +5350,30 @@ fn large_pdf_uses_a_selection_frame_until_an_image_drag_is_released() {
             &mut app,
             vec![pointer_button(start, egui::PointerButton::Primary, true)],
         );
-        input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+        let texture = ctx.load_texture(
+            "page-drag-test",
+            egui::ColorImage::filled([32, 32], Color32::RED),
+            Default::default(),
+        );
+        app.raster.frames.insert(
+            0,
+            raster::Frame {
+                texture,
+                scale: 0.8,
+                generation: 1,
+            },
+        );
+        let out = input_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+        let id = app.raster.frames[&0].texture.id();
+        assert!(
+            out.shapes
+                .iter()
+                .any(|shape| matches!(&shape.shape, egui::Shape::Mesh(mesh)
+            if mesh.texture_id==id && mesh.calc_bounds().center().distance(end)<1.
+            && (mesh.calc_bounds().width()-80.).abs()<1.
+            && mesh.vertices.iter().all(|v|v.uv.x>0. && v.uv.x<1.))),
+            "Missing moving page pixels for {tool:?}"
+        );
         if tool == Tool::Select {
             assert!(app.marquee.is_moving());
             assert!(app.marquee.page_texture(0).is_none());
@@ -7797,4 +7820,189 @@ fn blank_line_keeps_the_edited_frame_when_selected_again() {
             app.install_opened(Editor::from_bytes(e.bytes.as_ref().clone()).unwrap());
         }
     }
+}
+
+#[test]
+fn scrolling_follows_visible_page_after_thumbnail_click() {
+    for mode in [Workspace::Read, Workspace::Edit] {
+        let (ctx, mut app) = page_test_setup(mode);
+        app.fit = Fit::Manual;
+        app.zoom = 2.;
+        app.select_thumbnail(0, Modifiers::NONE);
+        for (offset, expected) in [(0., 0), (1150., 1), (2450., 2), (0., 0)] {
+            app.scroll_offset.y = offset;
+            for _ in 0..3 {
+                input_frame(&ctx, &mut app, vec![]);
+            }
+            assert_eq!(app.page, expected);
+            assert_eq!(app.selected_pages(), vec![expected]);
+        }
+    }
+}
+
+#[test]
+fn title_controls_show_a_hand_without_activating_on_hover() {
+    let (ctx, mut app) = setup();
+    app.set_workspace(&ctx, Workspace::Edit);
+    input_frame(&ctx, &mut app, vec![]);
+    for x in [16., 65., 137., 210.] {
+        let out = input_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(Pos2::new(x, 20.))],
+        );
+        assert_eq!(
+            out.platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand,
+            "x={x}"
+        );
+        assert!(app.workspace == Workspace::Edit && !app.work.help_open);
+    }
+}
+
+#[test]
+fn overflow_arrows_navigate_long_document_tabs() {
+    let (ctx, mut app) = setup();
+    ctx.enable_accesskit();
+    app.documents.push(None);
+    let long = "Tuiles algébriques réduire et développer CORRIGÉ.pdf";
+    app.editor.as_mut().unwrap().path = Some(PathBuf::from(long));
+    let frame = |app: &mut App| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(920., 640.))),
+                ..Default::default()
+            },
+            |ui| app.frame_ui(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+    let first = frame(&mut app);
+    let nodes = &first
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes;
+    assert!(
+        !nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("Document suivant"))
+    );
+    let rect = nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(long))
+        .unwrap()
+        .1
+        .bounds()
+        .unwrap();
+    assert!(rect.x1 - rect.x0 <= 125.);
+    for n in 1..7 {
+        let d = pdfcraft_create::blank(420., 595., 1).unwrap();
+        let mut e =
+            Editor::from_bytes(pdfcraft_cos::write_full(&d, &Default::default()).unwrap()).unwrap();
+        e.path = Some(PathBuf::from(format!("{n} {long}")));
+        app.insert_document(e);
+    }
+    app.activate_document(0);
+    frame(&mut app);
+    click_named_control(&ctx, &mut app, "Document suivant");
+    assert_eq!(app.active_document, 1);
+    click_named_control(&ctx, &mut app, "Document précédent");
+    assert_eq!(app.active_document, 0);
+}
+
+#[test]
+fn image_layer_order_survives_history_and_reopening() {
+    use pdfcraft_edit::images::layers::Order::*;
+    let (_, mut app) = setup();
+    let e = app.editor.as_mut().unwrap();
+    for x in [100., 110., 120.] {
+        let png =
+            pdfnorris::ocr::encode_png(&[x as u8, 40, 30, 255].repeat(20 * 20), 20, 20).unwrap();
+        e.image_bytes(0, [x, 475., x + 100., 525.], "test.png", &png, None)
+            .unwrap();
+    }
+    let order = |e: &Editor| {
+        pdfcraft_edit::page_images(&e.doc, 0)
+            .unwrap()
+            .iter()
+            .map(|im| im.rect[0] as i32)
+            .collect::<Vec<_>>()
+    };
+    app.selected = app.selection_for(0, Target::Added(2));
+    for (action, want) in [
+        (Backward, [100, 120, 110]),
+        (Forward, [100, 110, 120]),
+        (Back, [120, 100, 110]),
+        (Front, [100, 110, 120]),
+    ] {
+        let s = app.selected.clone().unwrap();
+        app.order_image(&s, action);
+        assert_eq!(
+            order(app.editor.as_ref().unwrap()),
+            want,
+            "{:?}",
+            app.message
+        );
+        assert_eq!(app.selected.as_ref().unwrap().rect[0], 120.);
+        let e = app.editor.as_ref().unwrap();
+        let mut renderer = pdfcraft_render::PageRenderer::new(e.bytes.clone(), Default::default());
+        let raster = renderer.render(pdfcraft_render::RenderRequest {
+            page: 0,
+            scale: 1.,
+            ..Default::default()
+        });
+        assert_eq!(raster.error, None);
+        assert_eq!(raster.rgba[4 * (342 * 595 + 150)], want[2] as u8);
+    }
+    let e = app.editor.as_mut().unwrap();
+    e.undo().unwrap();
+    assert_eq!(order(e), [120, 100, 110]);
+    e.redo().unwrap();
+    let reopened = Editor::from_bytes(e.bytes.to_vec()).unwrap();
+    assert_eq!(order(&reopened), [100, 110, 120]);
+}
+
+#[test]
+fn native_image_layers_in_one_stream_keep_the_selected_image() {
+    use pdfcraft_cos::{Dict, Object, Stream};
+    use pdfcraft_edit::images::layers::Order;
+    let (_, mut app) = setup();
+    let e = app.editor.as_mut().unwrap();
+    for x in [80., 90.] {
+        let png = pdfnorris::ocr::encode_png(&[x as u8, 30, 40, 255].repeat(16), 4, 4).unwrap();
+        e.image_bytes(0, [x, 475., x + 100., 525.], "test.png", &png, None)
+            .unwrap();
+    }
+    e.change(false, |doc| {
+        let page = pdfcraft_model::pages(doc)[0].obj;
+        let mut bytes = b"/Artifact BMC 0 g 10 10 1 50 re f* EMC ".to_vec();
+        for (mcid, a) in pdfcraft_edit::list_added(doc).into_iter().enumerate() {
+            let obj = doc.get(a.obj);
+            let Object::Stream(stream) = &*obj else {
+                panic!()
+            };
+            bytes.extend(format!("/P <</MCID {mcid}>> BDC ").bytes());
+            bytes.extend(stream.decoded().unwrap());
+            bytes.extend(b" EMC ");
+            bytes.push(b'\n');
+        }
+        let stream = doc.add(Object::Stream(Stream::flate(Dict::new(), &bytes)));
+        doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(stream)))
+            .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let first = app.selection_for(0, Target::Image(0)).unwrap();
+    app.order_image(&first, Order::Front);
+    let next = app.selected.clone().expect("native image selection");
+    assert_eq!(next.target, Target::Image(1));
+    assert_eq!(next.rect, first.rect);
+    let rev = app.editor.as_ref().unwrap().revision();
+    app.order_image(&next, Order::Front);
+    assert_eq!(app.editor.as_ref().unwrap().revision(), rev);
+    app.order_image(&next, Order::Back);
+    assert_eq!(app.selected.unwrap().target, Target::Image(0));
 }

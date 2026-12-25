@@ -12,7 +12,7 @@ fn main() -> eframe::Result {
             .with_decorations(false)
             .with_maximized(true)
             .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!("../assets/pdfnorris.png"))
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/pdfnorris-window.png"))
                     .unwrap_or_default(),
             )
             .with_inner_size([1080.0, 680.0])

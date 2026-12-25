@@ -881,3 +881,6 @@ pub(crate) fn translate_images(doc: &mut Document, page: usize, indexes: &[usize
     doc.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), contents))?;
     Ok(())
 }
+
+#[path = "layers.rs"]
+pub mod layers;

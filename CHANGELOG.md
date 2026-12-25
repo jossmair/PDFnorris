@@ -1,5 +1,14 @@
 # PDFnorris — notes de version
 
+## V1.29 - Navigation, sélection et superposition
+
+- Navigation améliorée entre les documents ouverts, avec des flèches lorsque les onglets débordent.
+- Commandes de superposition des images, du premier plan à l’arrière-plan.
+- Sélection graphique, encadrement du texte et ergonomie des commandes affinés.
+- Conservation de l’icône orange harmonisée avec La Salle des Boss.
+
+L’installateur Windows x64 et la version portable partagent le même exécutable. Les empreintes SHA-256 sont jointes.
+
 ## V1.28 - Nouvelle icône orange
 
 - Harmonise l’icône du logiciel, de l’installeur et du paquet Microsoft Store avec La Salle des Boss, sans changement fonctionnel.

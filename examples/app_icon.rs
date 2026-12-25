@@ -8,6 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         image::imageops::resize(&original, size, size, image::imageops::FilterType::Lanczos3)
     };
     render(96).save(assets.join("pdfnorris-ui.png"))?;
+    render(256).save(assets.join("pdfnorris-window.png"))?;
     let sizes = [16_u32, 20, 24, 32, 40, 48, 64, 128, 256];
     let frames: Vec<_> = sizes
         .iter()

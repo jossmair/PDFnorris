@@ -375,6 +375,12 @@ impl App {
                     })
                     .id_salt(("page-thumbnails", self.active_document))
                     .show(ui, |ui| {
+                        let key = ui.id().with(("thumbnail-active", self.active_document));
+                        let follow = ui.ctx().data_mut(|d| {
+                            let old = d.get_temp::<usize>(key);
+                            d.insert_temp(key, self.page);
+                            old != Some(self.page)
+                        });
                         ui.add_space(8.);
                         for (page, p) in pages.iter().enumerate() {
                             let size = Vec2::new(78., (78. * p.height / p.width).clamp(35., 150.));
@@ -399,6 +405,9 @@ impl App {
                             }
                             if reorder && rect.intersects(ui.clip_rect()) {
                                 cards.push((page, rect));
+                            }
+                            if follow && page == self.page && !ui.clip_rect().contains_rect(rect) {
+                                ui.scroll_to_rect(rect, None);
                             }
                             if ui.is_rect_visible(rect) {
                                 self.thumbnail_visible.push(page);
@@ -724,6 +733,7 @@ impl App {
                             ui.add_space(8.);
                             let single = self.marquee.selected.is_empty().then(|| s.clone());
                             self.object_rotation_panel(ui, s.page, single);
+                            self.image_layers(ui, &s);
                             ui.separator();
                             if self.workspace == Workspace::Edit && self.tool == Tool::Edit {
                                 if icons::small(

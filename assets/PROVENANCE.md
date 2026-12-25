@@ -20,3 +20,5 @@
 Les attributions et licences des composants tiers restent conservées dans les mentions légales du projet et des distributions.
 Les 36 PNG transparents de `palette/` proviennent de deux planches ImageGen sur fond blanc. Ils sont réservés aux propriétés de droite.
 Le dossier orange du bouton Ouvrir (welcome-folder.png) a été généré avec ImageGen et réduit à 192 × 128 pixels.
+
+Les quatre pictogrammes de superposition (palette/layer-0.png à layer-3.png) et la variante 256 px du logo de fenêtre complètent cette identité.

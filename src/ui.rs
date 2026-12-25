@@ -15,6 +15,7 @@ mod fullscreen;
 mod help;
 pub(crate) mod i18n;
 mod inline;
+mod layers;
 mod layout;
 mod marquee;
 mod middle;
@@ -211,6 +212,8 @@ struct Drag {
     current: Rect,
     committed: bool,
     text_preview: Option<inline::Inline>,
+    layer: Option<marquee::Preview>,
+    source_quad: Option<[Pos2; 4]>,
 }
 pub struct App {
     locale: i18n::Locale,

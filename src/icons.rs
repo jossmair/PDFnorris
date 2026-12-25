@@ -171,30 +171,9 @@ impl Icon {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label)
         }
     }
-    fn source(self, ctx: &egui::Context) -> egui::ImageSource<'static> {
+    fn source(self) -> egui::ImageSource<'static> {
         match self {
-            Self::Brand => {
-                // The title bar is drawn on the first frame. Decode this small
-                // bundled image synchronously once per context, outside the data lock.
-                let key = egui::Id::new("pdfnorris-brand-texture");
-                let handle = ctx
-                    .data(|d| d.get_temp::<egui::TextureHandle>(key))
-                    .unwrap_or_else(|| {
-                        let rgba =
-                            image::load_from_memory(include_bytes!("../assets/pdfnorris-ui.png"))
-                                .expect("bundled PDFnorris icon")
-                                .into_rgba8();
-                        let pixels = egui::ColorImage::from_rgba_unmultiplied(
-                            [rgba.width() as usize, rgba.height() as usize],
-                            rgba.as_raw(),
-                        );
-                        let handle =
-                            ctx.load_texture("PDFnorris", pixels, egui::TextureOptions::LINEAR);
-                        ctx.data_mut(|d| d.insert_temp(key, handle.clone()));
-                        handle
-                    });
-                egui::ImageSource::Texture((&handle).into())
-            }
+            Self::Brand => egui::include_image!("../assets/pdfnorris-ui.png"),
             Self::Move => egui::include_image!("../assets/impact/move.png"),
             Self::Open => egui::include_image!("../assets/impact/open.png"),
             Self::Save => egui::include_image!("../assets/impact/save.png"),
@@ -316,21 +295,80 @@ pub fn apply_hand_cursor(ctx: &egui::Context) {
     ctx.set_cursor_image(cursor.clone());
 }
 
-pub fn draw(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
-    let image = egui::Image::new(icon.source(p.ctx())).fit_to_exact_size(r.size());
-    if let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(p.ctx(), r.size()) {
-        let tint = if color == Color32::from_gray(170) {
-            Color32::from_white_alpha(110)
-        } else {
-            Color32::WHITE
-        };
+// Filter the original artwork once at the physical display size. A single
+// bilinear sample misses thin strokes when shrinking 96 px to 20–32 px.
+fn pixel_rect(rect: Rect, scale: f32) -> Rect {
+    // Position subtraction can turn a half pixel into 31.499998 on one axis.
+    let size = (rect.size() * scale + Vec2::splat(0.001))
+        .round()
+        .max(Vec2::splat(1.));
+    let min = (rect.center().to_vec2() * scale - size * 0.5).round() / scale;
+    Rect::from_min_size(min.to_pos2(), size / scale)
+}
+pub(crate) fn sampled(
+    ctx: &egui::Context,
+    source: egui::ImageSource<'static>,
+    size: Vec2,
+    light: bool,
+) -> egui::Image<'static> {
+    let egui::ImageSource::Bytes { uri, bytes } = source else {
+        return egui::Image::new(source);
+    };
+    let px = (size * ctx.pixels_per_point() + Vec2::splat(0.001))
+        .round()
+        .clamp(Vec2::splat(1.), Vec2::splat(512.));
+    let (w, h) = (px.x as u32, px.y as u32);
+    let key = egui::Id::new(("icon-dpi", uri.as_ref(), light, w, h));
+    let cached = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key));
+    let handle = cached.unwrap_or_else(|| {
+        let mut pixels = image::load_from_memory(bytes.as_ref())
+            .expect("bundled command PNG")
+            .into_rgba8();
+        for pixel in pixels.pixels_mut() {
+            if light {
+                pixel.0 = palette_pixel(pixel.0);
+            }
+            let alpha = u16::from(pixel[3]);
+            for c in &mut pixel.0[..3] {
+                *c = ((u16::from(*c) * alpha + 127) / 255) as u8;
+            }
+        }
+        let mut filtered =
+            image::imageops::resize(&pixels, w, h, image::imageops::FilterType::Lanczos3);
+        for pixel in filtered.pixels_mut() {
+            let alpha = pixel[3];
+            for c in &mut pixel.0[..3] {
+                *c = (*c).min(alpha);
+            }
+        }
+        let image =
+            egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], filtered.as_raw());
+        let handle = ctx.load_texture(
+            format!("{uri}-{w}x{h}"),
+            image,
+            egui::TextureOptions::LINEAR,
+        );
+        ctx.data_mut(|d| d.insert_temp(key, handle.clone()));
+        handle
+    });
+    egui::Image::new(&handle).fit_to_exact_size(size)
+}
+fn paint_icon(p: &egui::Painter, icon: Icon, rect: Rect, light: bool, enabled: bool) {
+    let rect = pixel_rect(rect, p.ctx().pixels_per_point());
+    let image = sampled(p.ctx(), icon.source(), rect.size(), light);
+    if let Ok(egui::load::TexturePoll::Ready { texture }) =
+        image.load_for_size(p.ctx(), rect.size())
+    {
         p.image(
             texture.id,
-            r,
+            rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
-            tint,
+            Color32::from_white_alpha(if enabled { 255 } else { 110 }),
         );
     }
+}
+pub fn draw(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
+    paint_icon(p, icon, r, false, color != Color32::from_gray(170));
 }
 // The keycaps are cool blue, the symbols warm orange or ivory. Preserve
 // their antialiased edges and map ivory to ink for contrast on light panels.
@@ -390,43 +428,18 @@ fn panel_source(icon: Icon) -> Option<egui::ImageSource<'static>> {
 }
 
 fn palette_icon(p: &egui::Ui, icon: Icon, rect: Rect, enabled: bool) {
-    egui::Image::new(panel_source(icon).unwrap_or_else(|| icon.source(p.ctx())))
-        .tint(Color32::from_white_alpha(if enabled { 255 } else { 110 }))
-        .paint_at(p, rect);
+    let rect = pixel_rect(rect, p.ctx().pixels_per_point());
+    sampled(
+        p.ctx(),
+        panel_source(icon).unwrap_or_else(|| icon.source()),
+        rect.size(),
+        false,
+    )
+    .tint(Color32::from_white_alpha(if enabled { 255 } else { 110 }))
+    .paint_at(p, rect);
 }
-
 fn dialog_icon(p: &egui::Painter, icon: Icon, rect: Rect, enabled: bool) {
-    let egui::ImageSource::Bytes { uri, bytes } = icon.source(p.ctx()) else {
-        return draw(p, icon, rect, Color32::WHITE);
-    };
-    let key = egui::Id::new(("light-key", uri.as_ref()));
-    let cached = p
-        .ctx()
-        .data(|data| data.get_temp::<egui::TextureHandle>(key));
-    let texture = cached.unwrap_or_else(|| {
-        let mut pixels = image::load_from_memory(bytes.as_ref())
-            .expect("bundled command PNG")
-            .into_rgba8();
-        for pixel in pixels.pixels_mut() {
-            pixel.0 = palette_pixel(pixel.0);
-        }
-        let image = egui::ColorImage::from_rgba_unmultiplied(
-            [pixels.width() as usize, pixels.height() as usize],
-            pixels.as_raw(),
-        );
-        let handle = p
-            .ctx()
-            .load_texture(format!("light-{uri}"), image, Default::default());
-        p.ctx()
-            .data_mut(|data| data.insert_temp(key, handle.clone()));
-        handle
-    });
-    p.image(
-        texture.id(),
-        rect,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
-        Color32::from_white_alpha(if enabled { 255 } else { 110 }),
-    );
+    paint_icon(p, icon, rect, true, enabled);
 }
 
 pub fn button(
@@ -505,12 +518,65 @@ pub fn button(
 pub fn chip(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> Response {
     chip_on(ui, icon, label, active, Surface::Panel)
 }
-pub fn title_key(ui: &mut egui::Ui, icon: Icon) -> Response {
-    chip_on(ui, icon, "", false, Surface::Title)
+pub fn title_key(ui: &mut egui::Ui, icon: Icon, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(30., 32.), Sense::click());
+    response.widget_info(|| icon.widget(ui.is_enabled(), false, label));
+    let motion = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new("animations")))
+        .unwrap_or(true);
+    let pressed = response.is_pointer_button_down_on();
+    let hot = ui.is_enabled() && (response.hovered() || pressed);
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("title-hover"),
+        hot,
+        if motion { 0.11 } else { 0. },
+    );
+    let accent = if matches!(icon, Icon::Close) {
+        Color32::from_rgb(255, 83, 67)
+    } else {
+        Color32::from_rgb(255, 159, 48)
+    };
+    let side = if pressed { 24. } else { 25. + 2. * t };
+    let face = Rect::from_center_size(rect.center(), Vec2::splat(side));
+    let painter = ui.painter();
+    if t > 0. {
+        painter.rect_filled(face.expand(1.5), 7., accent.gamma_multiply(0.32 * t));
+    }
+    let face = pixel_rect(face, ui.ctx().pixels_per_point());
+    sampled(ui.ctx(), icon.source(), face.size(), false)
+        .corner_radius(5.)
+        .paint_at(ui, face);
+    if t > 0. {
+        let light = if matches!(icon, Icon::Close) {
+            accent
+        } else {
+            Color32::from_rgb(255, 196, 100)
+        };
+        painter.rect_filled(
+            face,
+            5.,
+            light.gamma_multiply(t * if pressed { 0.32 } else { 0.16 }),
+        );
+        painter.rect_stroke(
+            face,
+            5.,
+            Stroke::new(1.5, accent.gamma_multiply(t)),
+            StrokeKind::Inside,
+        );
+    }
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            7.,
+            Stroke::new(1.5, Color32::WHITE),
+            StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 enum Surface {
     Panel,
-    Title,
     Dialog,
 }
 pub fn dialog_close(ui: &mut egui::Ui) -> Response {
@@ -557,7 +623,6 @@ fn chip_on(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool, surface: Su
     match surface {
         Surface::Panel => palette_icon(ui, icon, key_rect, enabled),
         Surface::Dialog => dialog_icon(ui.painter(), icon, key_rect, enabled),
-        Surface::Title => draw(ui.painter(), icon, key_rect, Color32::WHITE),
     }
     if !label.is_empty() {
         ui.painter().text(
@@ -644,7 +709,7 @@ mod tests {
             Icon::Thumbnails,
         ] {
             // PNG decoding is asynchronous. Wait only for pending textures.
-            let image = egui::Image::new(icon.source(&ctx)).fit_to_exact_size(Vec2::splat(96.));
+            let image = egui::Image::new(icon.source()).fit_to_exact_size(Vec2::splat(96.));
             let start = std::time::Instant::now();
             let texture = loop {
                 match image.load_for_size(&ctx, Vec2::splat(96.)) {
@@ -743,5 +808,43 @@ fn panel_art_has_clear_edges_and_visible_centres() {
             pixels.pixels().filter(|p| p[3] > 160).count() > 200,
             "{icon:?}"
         );
+    }
+}
+
+#[test]
+fn command_textures_match_physical_pixels_and_reuse_cache() {
+    let ctx = egui::Context::default();
+    for dpi in [1., 1.25, 1.5, 2.] {
+        ctx.set_pixels_per_point(dpi);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let scale = ui.ctx().pixels_per_point();
+            assert_eq!(scale, dpi);
+            for side in [21., 25., 32.] {
+                let rect = pixel_rect(
+                    Rect::from_center_size(Pos2::new(42.3, 25.6), Vec2::splat(side)),
+                    scale,
+                );
+                assert!(
+                    (rect.min.to_vec2() * scale - (rect.min.to_vec2() * scale).round()).length()
+                        < 0.001
+                );
+                let texture = || {
+                    let image = sampled(&ctx, Icon::Open.source(), rect.size(), false);
+                    let Ok(egui::load::TexturePoll::Ready { texture }) =
+                        image.load_for_size(&ctx, rect.size())
+                    else {
+                        panic!()
+                    };
+                    texture.id
+                };
+                let id = texture();
+                assert_eq!(texture(), id);
+                assert_eq!(
+                    ctx.tex_manager().read().meta(id).unwrap().size,
+                    [(side * dpi).round() as usize; 2]
+                );
+            }
+        });
+        output.textures_delta.clear();
     }
 }

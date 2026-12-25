@@ -14,15 +14,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.27/PDFnorris-1.0.27-Setup.exe"><img src="assets/telecharger-installateur.svg" alt="Installer PDFnorris V1.27 pour Windows" width="310"></a>
+  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.29/PDFnorris-1.0.29-Setup.exe"><img src="assets/telecharger-installateur.svg" alt="Installer PDFnorris V1.29 pour Windows" width="310"></a>
   &nbsp;
-  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.27/PDFnorris-1.0.27-portable-exe-windows-x64.zip"><img src="assets/telecharger-portable.svg" alt="Télécharger le ZIP portable V1.27" width="310"></a>
+  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.29/PDFnorris-1.0.29-portable-exe-windows-x64.zip"><img src="assets/telecharger-portable.svg" alt="Télécharger le ZIP portable V1.29" width="310"></a>
 </p>
 
 <p align="center">
-  <strong>V1.27</strong> &nbsp;·&nbsp;
-  <a href="https://github.com/jossmair/PDFnorris/releases/tag/v1.27">Les nouveautés</a> &nbsp;·&nbsp;
-  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.27/SHA256SUMS.txt">Empreintes SHA-256</a> &nbsp;·&nbsp;
+  <strong>V1.29</strong> &nbsp;·&nbsp;
+  <a href="https://github.com/jossmair/PDFnorris/releases/tag/v1.29">Les nouveautés</a> &nbsp;·&nbsp;
+  <a href="https://github.com/jossmair/PDFnorris/releases/download/v1.29/SHA256SUMS.txt">Empreintes SHA-256</a> &nbsp;·&nbsp;
   <a href="#bien-démarrer">Bien démarrer</a>
 </p>
 
@@ -35,7 +35,7 @@ Police, taille, couleurs, alignement, puces et interligne : les réglages resten
 
 [![Un texte sélectionné dans PDFnorris V1.27](assets/screenshots/pdfnorris-v127-modifier.webp)](assets/screenshots/pdfnorris-v127-modifier.webp)
 
-## PDFnorris V1.27 en images
+## PDFnorris en images (captures V1.27)
 
 La version V1.27 renouvelle l’accueil et les icônes de la barre d’outils et du panneau de propriétés.
 
@@ -77,7 +77,7 @@ Si vous allongez une phrase, vérifiez les lignes suivantes et les exercices voi
 
 | **Sur votre PC** | **À emporter** |
 | :--- | :--- |
-| [Téléchargez l’installeur Windows](https://github.com/jossmair/PDFnorris/releases/download/v1.27/PDFnorris-1.0.27-Setup.exe), puis suivez l’assistant. | [Téléchargez le ZIP portable](https://github.com/jossmair/PDFnorris/releases/download/v1.27/PDFnorris-1.0.27-portable-exe-windows-x64.zip), puis extrayez-le entièrement. |
+| [Téléchargez l’installeur Windows](https://github.com/jossmair/PDFnorris/releases/download/v1.29/PDFnorris-1.0.29-Setup.exe), puis suivez l’assistant. | [Téléchargez le ZIP portable](https://github.com/jossmair/PDFnorris/releases/download/v1.29/PDFnorris-1.0.29-portable-exe-windows-x64.zip), puis extrayez-le entièrement. |
 | Installation pour votre compte utilisateur. | Lancez **PDFnorris.exe** dans le dossier extrait et gardez **LICENCES.txt** à ses côtés. |
 
 **Windows 10 / 11, 64 bits.** Aucun compte ni abonnement n’est nécessaire.
@@ -93,7 +93,7 @@ L’OCR utilise les langues compatibles installées dans Windows.
 - La limite d’ouverture de cette version est de 256 Mio.
 - Le traitement du clic molette a été repris dans la V1.01. Le test physique avec la souris à l’origine du signalement reste à confirmer.
 
-[Notes de version](https://github.com/jossmair/PDFnorris/releases/tag/v1.27) · [Vérifications détaillées](VALIDATION.md)
+[Notes de version](https://github.com/jossmair/PDFnorris/releases/tag/v1.29) · [Vérifications détaillées](VALIDATION.md)
 
 </details>
 

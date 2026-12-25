@@ -36,7 +36,50 @@ fn tab_button(ui: &mut egui::Ui, action: TabAction, label: &str) -> egui::Respon
         ui.painter()
             .line_segment([center - delta, center + delta], Stroke::new(1.55, color));
     }
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn document_arrow(ui: &mut egui::Ui, locale: i18n::Locale, right: bool, enabled: bool) -> bool {
+    use i18n::Locale::*;
+    let labels = match locale {
+        French => ["Document précédent", "Document suivant"],
+        English => ["Previous document", "Next document"],
+        Spanish => ["Documento anterior", "Documento siguiente"],
+        Italian => ["Documento precedente", "Documento successivo"],
+        German => ["Vorheriges Dokument", "Nächstes Dokument"],
+    };
+    let label = labels[right as usize];
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(24., 30.),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let center = rect.center();
+    if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter()
+            .circle_filled(center, 11., Color32::from_white_alpha(36));
+    }
+    let dx = if right { 2.5 } else { -2.5 };
+    let color = if enabled {
+        Color32::from_rgb(255, 154, 58)
+    } else {
+        Color32::from_gray(110)
+    };
+    for dy in [-5., 5.] {
+        ui.painter().line_segment(
+            [center + Vec2::new(-dx, dy), center + Vec2::new(dx, 0.)],
+            Stroke::new(2., color),
+        );
+    }
+    enabled
+        && response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(label)
+            .clicked()
 }
 
 impl App {
@@ -97,6 +140,7 @@ impl App {
                         )
                     });
                     if response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(locale.text("Aide et réglages · F1"))
                         .clicked()
                     {
@@ -107,7 +151,8 @@ impl App {
                         (Workspace::Edit, locale.text("Modifier")),
                         (Workspace::Pages, locale.text("Pages")),
                     ] {
-                        if ui
+                        let backdrop = ui.painter().add(egui::Shape::Noop);
+                        let response = ui
                             .add(
                                 egui::Button::new(
                                     egui::RichText::new(label).color(Color32::WHITE).size(12.),
@@ -122,8 +167,27 @@ impl App {
                                 .corner_radius(6.)
                                 .min_size(Vec2::new(65., 29.)),
                             )
-                            .clicked()
-                        {
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if self.workspace != tab && response.hovered() {
+                            let shadow = egui::epaint::Shadow {
+                                offset: [0, 2],
+                                blur: 5,
+                                spread: 0,
+                                color: Color32::from_black_alpha(100),
+                            };
+                            ui.painter().set(
+                                backdrop,
+                                egui::Shape::Vec(vec![
+                                    shadow.as_shape(response.rect, 6.).into(),
+                                    egui::Shape::rect_filled(
+                                        response.rect,
+                                        6.,
+                                        Color32::from_rgb(35, 49, 71),
+                                    ),
+                                ]),
+                            );
+                        }
+                        if response.clicked() {
                             self.set_workspace(&ctx, tab);
                         }
                     }
@@ -132,6 +196,25 @@ impl App {
                     let mut close = None;
                     let mut cards = Vec::new();
                     let available = (ui.available_width() - 178.).max(32.);
+                    let gap = ui.spacing().item_spacing.x;
+                    let count = self.documents.len();
+                    let overflow = count > 1
+                        && count as f32 * (124. + 6. + 30. + 6. + 3. * gap) - gap > available;
+                    let available = if overflow {
+                        if document_arrow(ui, locale, false, self.active_document > 0) {
+                            activate = self.active_document.checked_sub(1);
+                        }
+                        (available - 2. * (24. + gap)).max(32.)
+                    } else {
+                        available
+                    };
+                    let key = ui.id().with("last-active-tab");
+                    let reveal = ctx.data_mut(|d| {
+                        let value = (self.active_document, count, overflow);
+                        let changed = d.get_temp::<(usize, usize, bool)>(key) != Some(value);
+                        d.insert_temp(key, value);
+                        changed
+                    });
                     let strip = egui::ScrollArea::horizontal()
                         .id_salt("document-tabs")
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -153,7 +236,8 @@ impl App {
                                         .show(ui, |ui| {
                                             ui.horizontal(|ui| {
                                                 let r = ui
-                                                    .add(
+                                                    .add_sized(
+                                                        Vec2::new(124., 25.),
                                                         egui::Button::new(
                                                             egui::RichText::new(&label)
                                                                 .color(Color32::WHITE)
@@ -161,6 +245,7 @@ impl App {
                                                         )
                                                         .selected(index == self.active_document)
                                                         .frame(false)
+                                                        .truncate()
                                                         .sense(egui::Sense::click_and_drag())
                                                         .min_size(Vec2::new(124., 25.)),
                                                     )
@@ -190,6 +275,9 @@ impl App {
                                                 }
                                             });
                                         });
+                                    if overflow && reveal && index == self.active_document {
+                                        ui.scroll_to_rect(frame.response.rect, None);
+                                    }
                                     cards.push((index, frame.response.rect));
                                 }
                             });
@@ -212,6 +300,11 @@ impl App {
                                 }
                             }
                         });
+                    if overflow
+                        && document_arrow(ui, locale, true, self.active_document + 1 < count)
+                    {
+                        activate = Some(self.active_document + 1);
+                    }
                     let add = tab_button(ui, TabAction::Open, locale.text("Ouvrir un autre PDF"));
                     if add
                         .on_hover_text(locale.text("Ouvrir un autre PDF · Ctrl+O"))
@@ -355,7 +448,10 @@ impl App {
                             (Icon::Maximize, locale.text("Agrandir la fenêtre")),
                             (Icon::Minimize, locale.text("Réduire la fenêtre")),
                         ] {
-                            if icons::title_key(ui, icon).on_hover_text(label).clicked() {
+                            if icons::title_key(ui, icon, label)
+                                .on_hover_text(label)
+                                .clicked()
+                            {
                                 ctx.send_viewport_cmd(match icon {
                                     Icon::Close => egui::ViewportCommand::Close,
                                     Icon::Minimize => egui::ViewportCommand::Minimized(true),

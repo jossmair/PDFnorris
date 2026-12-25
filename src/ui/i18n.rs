@@ -1091,7 +1091,7 @@ impl App {
     pub(super) fn language_button(&mut self, ui: &mut egui::Ui) {
         let old_locale = self.locale;
         let label = old_locale.text("Paramètres");
-        let response = icons::button(ui, Icon::Globe, label, false, true, 30.).on_hover_text(label);
+        let response = icons::title_key(ui, Icon::Globe, label).on_hover_text(label);
         egui::Popup::menu(&response).show(|ui| {
             ui.set_min_width(182.);
             for locale in Locale::ALL {

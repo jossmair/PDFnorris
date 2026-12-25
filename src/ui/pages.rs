@@ -144,6 +144,17 @@ impl App {
             self.editor.as_ref().map_or(0, |e| e.info.pages.len()),
         )
     }
+    pub(super) fn follow_visible_page(&mut self, page: usize) {
+        if self.page != page && self.page_drag.is_none() {
+            self.page = page;
+            // Keep deliberate Ctrl/Shift groups intact while browsing.
+            if self.page_selection.pages.len() <= 1 {
+                self.page_selection = PageSelection::default();
+                self.page_destination = page + 1;
+            }
+        }
+    }
+
     pub(super) fn select_thumbnail(&mut self, page: usize, modifiers: Modifiers) {
         if self.deselect() {
             self.page_selection.click(page, self.page, modifiers);

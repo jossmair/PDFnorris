@@ -225,6 +225,7 @@ impl App {
                     .iter()
                     .map(|p| p.height * self.zoom + if pages.len() > 1 { 20. } else { 0. })
                     .sum();
+                let jumping = self.jump.is_some();
                 let scroll = egui::ScrollArea::both()
                     .id_salt("document-scroll")
                     .scroll_source(if self.tool == Tool::Hand && !middle_pan {
@@ -236,7 +237,7 @@ impl App {
                     .on_drag_cursor(egui::CursorIcon::Default)
                     .scroll_offset(self.scroll_offset)
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
+                    .show_viewport(ui, |ui, viewport| {
                         // Match the fixed 20pt page gap used by pointer-anchored zoom.
                         ui.spacing_mut().item_spacing.y = 0.;
                         ui.set_min_size(Vec2::new(
@@ -273,8 +274,36 @@ impl App {
                                 ui.add_space(20.);
                             }
                         }
+                        viewport.top()
                     });
                 self.scroll_offset = scroll.state.offset;
+                // Track the viewport, independent of page height and zoom.
+                let key = scroll.id.with(("visible-page-offset", self.active_document));
+                let previous = ctx.data_mut(|d| {
+                    let old = d.get_temp::<f32>(key);
+                    d.insert_temp(key, scroll.inner);
+                    old
+                });
+                if !jumping && previous.is_some_and(|y| y != scroll.inner)
+                    && !visible.is_empty()
+                {
+                    let center = scroll.inner_rect.center().y;
+                    let best = surfaces.iter().enumerate().min_by(|(_, a), (_, b)| {
+                        let distance = |r: &Rect| (center - center.clamp(r.top(), r.bottom())).abs();
+                        distance(a).total_cmp(&distance(b))
+                    }).map_or(0, |(index, _)| index);
+                    let page = if scroll.inner <= 0.5 {
+                        0
+                    } else if scroll.inner + scroll.inner_rect.height() >= scroll.content_size.y - 0.5 {
+                        pages.len()-1
+                    } else {
+                        visible[best]
+                    };
+                    if page != self.page {
+                        self.follow_visible_page(page);
+                        ctx.request_repaint();
+                    }
+                }
                 if self.workspace == Workspace::Read
                     && self.tool == Tool::Select
                     && !self.printing.open
@@ -493,11 +522,6 @@ impl App {
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
         }
-        if rect.top() <= ui.clip_rect().top() + rect.height() * 0.5
-            && rect.bottom() > ui.clip_rect().top()
-        {
-            self.page = page;
-        }
         self.inventory(page);
         ui.painter().add(
             egui::epaint::Shadow {
@@ -535,6 +559,11 @@ impl App {
                     texture = Some(t.clone());
                 }
             }
+        }
+        if let Some(d) = self.drag.as_mut().filter(|d| d.selection.page == page)
+            && let Some(layer) = &mut d.layer
+        {
+            let _ = layer.poll(ui.ctx());
         }
         if let Some(texture) = texture {
             ui.painter().image(
@@ -912,6 +941,33 @@ impl App {
         }
         // Position the glyphs and the handles from the same pointer sample.
         self.update_drag(ui, page);
+        if let Some(d) = self
+            .drag
+            .as_ref()
+            .filter(|d| d.selection.page == page && d.selection.is_image && d.source.is_positive())
+        {
+            let screen = |pt: Pos2| rect.min + pt.to_vec2() * self.zoom;
+            let from = Rect::from_min_max(screen(d.source.min), screen(d.source.max));
+            let to = Rect::from_min_max(screen(d.current.min), screen(d.current.max));
+            if let Some((bg, layer)) = d.layer.as_ref().and_then(|l| l.textures()) {
+                let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.));
+                painter.image(bg, rect, uv, Color32::WHITE);
+                painter.image(layer, marquee::map_rect(rect, from, to), uv, Color32::WHITE);
+            } else if let Some(frame) = self.raster.frames.get(&page) {
+                marquee::drag_pixels(
+                    ui,
+                    frame.texture.id(),
+                    rect,
+                    from,
+                    to,
+                    d.source_quad
+                        .unwrap_or_else(|| marquee::corners(d.source))
+                        .map(screen),
+                );
+            }
+        }
+
         if let Some(d) = &mut self.drag
             && d.selection.page == page
             && !keeps_native_text_raster(d, ui, self.zoom)
@@ -1150,6 +1206,27 @@ impl App {
         } else {
             None
         };
+        let source_quad = s.is_image.then(|| self.image_frame(ctx, &s)).flatten();
+        let layer = if s.is_image {
+            let target = match s.target {
+                Target::Added(i) => Some((ObjectKind::Added, i)),
+                Target::Image(i) => Some((ObjectKind::Image, i)),
+                _ => None,
+            };
+            target.and_then(|(kind, index)| {
+                Self::prepare_layer(
+                    ctx,
+                    e,
+                    s.page,
+                    vec![pdfnorris::selection::Target::Object(
+                        pdfcraft_edit::ObjectTarget { kind, index },
+                    )],
+                    self.zoom,
+                )
+            })
+        } else {
+            None
+        };
         self.drag = Some(Drag {
             selection: s.clone(),
             mode,
@@ -1158,6 +1235,8 @@ impl App {
             current: source,
             committed: false,
             text_preview,
+            layer,
+            source_quad,
         });
         self.inline = None;
         self.selected = Some(s);
