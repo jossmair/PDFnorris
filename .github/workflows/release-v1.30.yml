@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: pdfnorris-release-v1-30
-  cancel-in-progress: false
+  cancel-in-progress: true
 env:
   RUST_VERSION: '1.99.1'
 jobs:
