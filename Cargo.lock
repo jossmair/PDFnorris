@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "pdfnorris"
-version = "1.0.29"
+version = "1.0.30"
 dependencies = [
  "clipboard-win",
  "craft-print",
@@ -2597,6 +2597,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "ttf-parser",
  "windows",

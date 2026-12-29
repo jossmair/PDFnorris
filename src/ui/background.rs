@@ -18,6 +18,7 @@ pub(super) struct SearchJob {
 pub(super) struct Work {
     pub importing: Option<page_import::Job>,
     pub panel_width: f32,
+    pub updates: updates::Updates,
     pub help_open: bool,
     pub help_was_open: bool,
     pub help_return_focus: Option<egui::Id>,
@@ -47,6 +48,7 @@ impl Default for Work {
         Self {
             importing: None,
             panel_width: 0.,
+            updates: Default::default(),
             help_open: false,
             help_was_open: false,
             help_return_focus: None,

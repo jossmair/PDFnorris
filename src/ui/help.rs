@@ -82,6 +82,7 @@ impl App {
                         .id_salt("help-compact-body")
                         .max_height(height)
                         .show(ui, |ui| {
+                            self.work.updates.card(ui, locale);
                             self.help_preferences(ui);
                             Self::help_details(ui, locale);
                         });
@@ -89,7 +90,10 @@ impl App {
                     egui::ScrollArea::vertical()
                         .id_salt("help-details")
                         .max_height(((ctx.content_rect().height() - 64.).min(600.) - 240.).max(1.))
-                        .show(ui, |ui| Self::help_details(ui, locale));
+                        .show(ui, |ui| {
+                            self.work.updates.card(ui, locale);
+                            Self::help_details(ui, locale);
+                        });
                     self.help_preferences(ui);
                 }
             });

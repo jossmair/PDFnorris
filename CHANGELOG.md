@@ -1,5 +1,13 @@
 # PDFnorris — notes de version
 
+## V1.30 - Mises à jour
+
+- Vérification manuelle des nouvelles versions depuis Aide et réglages, avec une interface disponible dans les cinq langues.
+- Téléchargement de l'installeur ou de l'archive portable dans le dossier choisi, avec vérification de la taille et de l'empreinte SHA-256 avant validation.
+- La version Microsoft Store renvoie vers les mises à jour du Store. Aucun fichier téléchargé n'est exécuté automatiquement.
+
+Les fonctions de lecture et d'édition restent locales et utilisables sans connexion.
+
 ## V1.29 - Navigation, sélection et superposition
 
 - Navigation améliorée entre les documents ouverts, avec des flèches lorsque les onglets débordent.

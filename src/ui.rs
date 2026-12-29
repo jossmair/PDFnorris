@@ -29,6 +29,7 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod typography;
+mod updates;
 use crate::icons::{self, Icon};
 use eframe::egui::{self, Color32, Key, Modifiers, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use pdfcraft_edit::{
